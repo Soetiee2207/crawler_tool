@@ -13,9 +13,9 @@ dependencies = [
     "soundfile>=0.12",
     "numpy>=1.26",
     "onnxruntime>=1.24,<1.25",  # bản mới hơn chặn external data trong HF cache (symlink blobs)
+    "msvc-runtime; sys_platform == 'win32'",  # cung cấp msvcp140_1.dll/vcruntime140_1.dll cho onnxruntime trên Windows
     "huggingface_hub<2",  # hub 2.x lưu blob theo thư mục con -> onnxruntime từ chối file .data
     "vieneu @ git+https://github.com/Soetiee2207/VieNeu-TTS.git",
-    "tiktoklive>=7.0.1",
 ]
 
 [project.scripts]
@@ -23,6 +23,9 @@ threads-crawler = "threads_crawler.cli:main"
 
 [tool.hatch.metadata]
 allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["core", "pipelines", "threads_crawler"]
 
 [build-system]
 requires = ["hatchling"]

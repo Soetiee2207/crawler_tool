@@ -1,0 +1,192 @@
+"""Neutral RenderSpec v1.0 contract and shared timeline models."""
+
+from __future__ import annotations
+
+import uuid
+from pathlib import Path
+from typing import Annotated, Literal, Union
+
+from pydantic import BaseModel, Field, field_validator
+
+from . import tts
+
+Position = Literal[
+    "top-left", "top-center", "top-right",
+    "middle-left", "middle-center", "middle-right",
+    "bottom-left", "bottom-center", "bottom-right",
+]
+CardLayoutPreset = Literal["center", "top_compact", "bottom_compact"]
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex[:8]
+
+
+def rebase_data_path(raw_path: str | None, data_dir: Path | None) -> str | None:
+    """Resolve relocated asset/media paths against the active data_dir."""
+    if not raw_path or data_dir is None:
+        return raw_path
+    data_dir = data_dir.resolve()
+    p = Path(raw_path)
+    try:
+        p.resolve().relative_to(data_dir)
+        return str(p)
+    except ValueError:
+        pass
+    norm = raw_path.replace("\\", "/")
+    for marker in ("/data/videos/", "/data/media/"):
+        idx = norm.lower().rfind(marker)
+        if idx != -1:
+            rel = norm[idx + len("/data/"):]
+            return str(data_dir / Path(rel))
+    for marker in ("/videos/", "/media/"):
+        idx = norm.lower().rfind(marker)
+        if idx != -1:
+            rel = norm[idx + 1:]
+            return str(data_dir / Path(rel))
+    return raw_path
+
+
+class Segment(BaseModel):
+    id: str = Field(default_factory=new_id)
+    post_code: str = ""
+    kind: Literal["post", "reply"] = "post"
+    code: str = ""
+    username: str
+    avatar_path: str | None = None
+    verified: bool = False
+    reply_to: str | None = None
+    display_text: str
+    read_text: str = ""
+    published_at: str | None = None
+    likes: int | None = None
+    replies: int | None = None
+    reposts: int | None = None
+    image_path: str | None = None
+    page_label: str | None = None
+    badge: str | None = None
+    hold: float = Field(0.0, ge=0, le=60)
+    silent: float | None = Field(None, ge=0.1, le=60)
+    scale: float = Field(1.0, ge=0.2, le=5)
+    dx: float = Field(0.0, ge=-3000, le=3000)
+    dy: float = Field(0.0, ge=-3000, le=3000)
+    crop: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+    voice: str | None = None
+
+    @field_validator("crop")
+    @classmethod
+    def _crop(cls, v: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+        l, t, r, b = (min(max(x, 0.0), 0.95) for x in v)
+        if l + r > 0.95 or t + b > 0.95:
+            raise ValueError("crop chừa lại quá ít")
+        return l, t, r, b
+
+
+class Anchor(BaseModel):
+    seg: str | None = None
+    offset: float = 0.0
+    edge: Literal["start", "end"] = "start"
+
+
+class MemeItem(BaseModel):
+    id: str = Field(default_factory=new_id)
+    path: str
+    anchor: Anchor = Anchor()
+    trigger: Literal["after_tts", "end", "start"] | None = None
+    duration: float | None = Field(None, gt=0)
+    position: Position = "bottom-center"
+    size: float = Field(0.62, ge=0.1, le=1.0)
+    volume: float = Field(0.30, ge=0, le=2)
+    chroma: bool | None = None
+
+
+class SfxItem(BaseModel):
+    id: str = Field(default_factory=new_id)
+    path: str
+    anchor: Anchor = Anchor()
+    category: Literal["transition", "reaction"] = "reaction"
+    duration: float | None = Field(None, gt=0)
+    volume: float = Field(0.30, ge=0, le=2)
+
+
+class TextItem(BaseModel):
+    id: str = Field(default_factory=new_id)
+    text: str
+    anchor: Anchor = Anchor()
+    duration: float | None = Field(None, gt=0)
+    position: Literal["top", "middle", "bottom"] = "top"
+
+
+class MusicItem(BaseModel):
+    id: str = Field(default_factory=new_id)
+    path: str
+    start: float = Field(0.0, ge=0)
+    end: float | None = None
+    volume: float = Field(0.4, ge=0, le=1)
+
+
+class RandomLoopBackground(BaseModel):
+    type: Literal["random_loop"] = "random_loop"
+    path: str
+    start: float = Field(0.0, ge=-1)
+
+
+Background = RandomLoopBackground
+
+
+class ClipItem(BaseModel):
+    path: str
+    start: float = Field(0.0, ge=0)
+    end: float | None = Field(None, gt=0)
+    mute_audio: bool = True
+
+
+class ClipSequenceBackground(BaseModel):
+    type: Literal["clip_sequence"] = "clip_sequence"
+    clips: list[ClipItem] = Field(min_length=1)
+
+
+BackgroundSpec = Annotated[
+    Union[RandomLoopBackground, ClipSequenceBackground],
+    Field(discriminator="type"),
+]
+
+
+class OverlayItem(BaseModel):
+    id: str = Field(default_factory=new_id)
+    type: Literal["badge", "cta_banner", "price_tag", "image", "text"] = "cta_banner"
+    position: Position = "bottom-center"
+    start: float = Field(0.0, ge=0)
+    end: float | None = Field(None, gt=0)
+    text: str = ""
+    asset_path: str | None = None
+    bg_color: str = "#111111E6"
+    text_color: str = "#FFFFFF"
+
+
+class RenderSpec(BaseModel):
+    """Neutral schema v1.0 shared across vertical video pipelines."""
+
+    schema_version: Literal["1.0"] = "1.0"
+    project_id: str | None = None
+    title: str = ""
+    segments: list[Segment]
+    texts: list[TextItem] = []
+    memes: list[MemeItem] = []
+    sfx: list[SfxItem] = []
+    music: list[MusicItem] = []
+    background: BackgroundSpec
+    card_layout_preset: CardLayoutPreset = "center"
+    overlays: list[OverlayItem] = []
+    voice: str = tts.DEFAULT_VOICE
+    precision: Literal["fp32", "int8"] = "fp32"
+    speed: float = Field(1.1, ge=0.7, le=1.8)
+    gap: float = Field(0.30, ge=0, le=5)
+    silent: float = Field(2.5, ge=0.1, le=60)
+    theme: Literal["light", "dark"] = "light"
+    auto_ducking: bool = True
+    lock_meme_duration: bool = True
+    wait_for_memes: bool = True
+    hide_card_during_meme: bool = False
+    mute_meme_audio_during_tts: bool = True
+    watermark: str | None = None

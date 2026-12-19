@@ -1,106 +1,133 @@
-# Threads Crawler
+# Threads → TikTok
 
-Pipeline **Threads → video TikTok**: crawl bài viết Threads theo từ khóa/hashtag, kèm bình luận và ảnh, rồi dựng video dọc 9:16 với giọng đọc tiếng Việt [VieNeu-TTS](https://github.com/Soetiee2207/VieNeu-TTS), video nền, nhạc nền và meme.
+Pipeline **Threads → video TikTok**: crawl bài viết Threads theo link bài hoặc tài khoản (kèm bình luận và ảnh/video), rồi dựng video dọc 9:16 với giọng đọc tiếng Việt [VieNeu-TTS](https://github.com/Soetiee2207/VieNeu-TTS), video nền, nhạc nền, meme phông xanh và hiệu ứng âm thanh (SFX).
 
-## Cài đặt
+---
 
-Cần `uv` và `ffmpeg` (có sẵn trong PATH).
+## 1. Yêu cầu hệ thống & Cài đặt (Windows)
 
-```bash
+Cần cài sẵn `uv` và `ffmpeg` (có trong `PATH`).
+
+```powershell
+# 1. Cài môi trường Python 3.12 và các thư viện (.venv)
 uv sync
+
+# 2. Cài trình duyệt Chromium cho Playwright (dùng để crawl Threads)
 uv run playwright install chromium
 ```
 
-Lần tạo giọng đọc đầu tiên sẽ tải model VieNeu-TTS (~500MB) vào `.cache/hf/`.
+> **Lưu ý trên Windows:** Dự án đã tích hợp sẵn `msvc-runtime` trong `pyproject.toml` nên `onnxruntime` / VieNeu-TTS chạy trực tiếp mà không cần cài thêm Visual C++ Redistributable thủ công. Lần đầu tạo giọng đọc sẽ tự tải model VieNeu-TTS (~500MB) vào `.cache/hf/`.
 
-## Giao diện web
+---
 
-```bash
-uv run threads-crawler web          # mở http://127.0.0.1:8000
+## 2. Khởi động nhanh hàng ngày
+
+- **Cách 1 (1-click):** Nháy đúp file `start.bat` ở thư mục gốc. App sẽ khởi động server và tự mở trình duyệt tại `http://127.0.0.1:8000`.
+- **Cách 2 (Terminal):**
+  ```powershell
+  uv run threads-crawler web
+  ```
+  Nếu cổng `8000` đang bận, chạy với cổng khác:
+  ```powershell
+  uv run threads-crawler web --port 8080
+  ```
+
+---
+
+## 3. Đăng nhập Threads lần đầu (khuyến nghị)
+
+Một số bài viết/bình luận hoặc tài khoản trên Threads yêu cầu đăng nhập để xem đầy đủ. Chạy lệnh sau **1 lần**:
+
+```powershell
+uv run threads-crawler login
 ```
 
-- **Crawl**: nhập từ khóa hoặc #hashtag (mỗi dòng một từ khóa), link bài, hoặc tài khoản.
-  - Mặc định chỉ giữ bài đăng trong 14 ngày, có ít nhất 3 bình luận, bỏ bài quá ngắn (không ảnh) và bài quảng cáo; lấy kết quả ở cả tab Nổi bật lẫn Mới nhất rồi giữ N bài hot nhất (tương tác / tuổi bài). Crawl xong sẽ báo số bài bị loại theo từng lý do.
-  - **Tài khoản nguồn**: danh sách tài khoản chuyên đăng đúng mảng content, crawl đều đặn để có bài mới. Thêm bằng tay, từ gợi ý (tác giả hay có bài like cao), hoặc nút 👤+ trên bài trong Kho bài.
-- **Kho bài**: lọc theo từ khóa, nội dung; xem bài kèm bình luận; bấm "Làm video". Xuất video xong, các bài đã dùng tự động bị xóa khỏi kho và không bị crawl lại.
-- **Kho bài → Tạo video**: tick chọn một hoặc nhiều bài, bấm "🎬 Tạo video mới" (hoặc "➕ Thêm vào video đang làm").
-- **Trình dựng**:
-  - Cột trái: các bài trong video. Bấm vào bình luận để thêm/bớt thẻ. Có thể đổi thứ tự bài hoặc bỏ bài.
-  - Giữa: trình phát xem trước. Bấm ▶ hoặc Space để nghe giọng đọc, nhạc, meme cùng video nền; bấm lên thước thời gian để tua.
-  - Phải: thuộc tính của mục đang chọn (chữ trên thẻ, lời đọc, vị trí/kích thước meme, nhạc, video nền). Khi không chọn gì thì hiện cài đặt giọng đọc, tốc độ, kiểu thẻ.
-  - Timeline gồm các hàng Chữ, Thẻ + giọng, Meme, Nhạc, Nền:
-    - Kéo thẻ để đổi thứ tự; kéo mép phải của thẻ để giữ thẻ lâu hơn.
-    - Kéo meme từ thư viện thả vào timeline; kéo meme, chữ, nhạc để dời; kéo mép phải để đổi độ dài.
-    - Meme và chữ gắn theo thẻ: đổi thứ tự thẻ thì chúng đi theo.
-  - Giọng đọc được tạo dần ở nền. Thẻ "≈" là thời lượng ước tính, "🔊" là đã có giọng thật.
-  - Ctrl+Z để hoàn tác, Delete để xóa mục đang chọn. Dự án được lưu tự động trong trình duyệt.
-- **Video đã xuất**: xem, tải về, xóa.
-- **Sản phẩm**: nhập tên, giá, ảnh, lời giới thiệu và dán đánh giá thật (mỗi dòng một đánh giá), tool tạo thẻ giới thiệu, thẻ đánh giá kiểu Threads có số sao và nguồn, thẻ kêu gọi, rồi mở trong trình dựng. Giỏ hàng gắn trên TikTok khi đăng video.
-  - Dán link Shopee rồi bấm **Lấy thông tin** để điền sẵn tên, giá, mô tả, ảnh và đánh giá chữ. Tool mở cửa sổ trình duyệt; đăng nhập hoặc xác minh thì tự làm trong đó. Video và ảnh của người mua không được tải về.
-  - Trong trình dựng, nút **Thêm video của tôi** đưa video bạn có quyền dùng vào nhóm `video của tôi` của thư viện meme (`materials/meme_video/video_của_tôi/`), rồi chỉnh vị trí, cỡ, âm lượng, độ dài như meme.
-- **LIVE**: thế giới ảo phản ứng theo tương tác thật trên TikTok LIVE. Thả tim làm thú cưng lớn lên, quà mở khóa công trình, comment `mưa`/`tuyết`/`nắng`/`đêm`/`nhảy`/`ăn` đổi cảnh, người comment hoặc follow trở thành cư dân. Thêm `http://127.0.0.1:8000/stage.html` vào OBS làm Browser Source 1080×1920. Tiến trình lưu ở `data/live_world.json`. Việc đọc sự kiện dùng thư viện không chính thức `TikTokLive`, nên có thể hỏng khi TikTok thay đổi.
-  - Âm thanh: nhạc lấy từ `materials/background_musics`, hiệu ứng từ `materials/sfx`, chỉnh trong tab LIVE. Trong Browser Source phải tick "Control audio via OBS" thì âm thanh mới lên live.
-  - Nhân vật AI: chép `idle` (lặp liên tục), và tùy chọn `gift`, `levelup` (phát khi có quà, lên cấp), dạng `.webm` hoặc `.mp4`, vào `materials/live_host/`. Sân khấu luôn gắn nhãn "Nhân vật AI".
+1. Cửa sổ Chromium sẽ mở trang đăng nhập Threads.
+2. Đăng nhập bằng **tài khoản phụ** (tránh dùng tài khoản chính).
+3. Quay lại cửa sổ terminal và nhấn **Enter** để lưu phiên vào `.browser_profile/`.
 
-Shopee có thể chặn phiên tự động. Khi đó dùng extension trong `chrome_extension/`: vào `chrome://extensions`, bật Developer mode, chọn Load unpacked, trỏ tới thư mục này. Giữ `threads-crawler web` chạy ở cổng 8000 và bật extension. Khi bạn tự xem review trên Chrome, các response trang đã nhận được lưu vào tab **Review Shopee**. Extension không tự bấm, không tự mở trang và không gửi request mới tới Shopee. Trong tab, bấm **Chọn làm video** trên từng bình luận, ghi nhận định và trạng thái xin phép (lưu ở `data/shopee_reviews/marks.json`), rồi dùng thanh dưới cùng: **Đưa vào Video review** chuyển video sang trình ghép, **Danh sách test** tải bảng CSV để ghi kết quả, **Tải video đã chọn** tải video của các bình luận đó về xem.
+---
 
-Tab **Video review** là trình ghép riêng, không liên quan tới trình dựng Threads: chọn video và ảnh, kéo để đổi thứ tự, cắt đoạn, giữ hoặc tắt tiếng, rồi xuất video dọc 1080×1920 không nhạc (chọn nhạc khi đăng TikTok). Nguồn gồm file bạn tự tải lên (`data/review_studio/uploads/`) và video, ảnh trong các review ở trạng thái **Đã đồng ý**. Ảnh review được lưu khi extension ghi lại trang đánh giá, nên review đã ghi từ trước cần xem lại một lần trên Chrome.
+## 4. Chuẩn bị tài nguyên (`materials/`)
 
-Mỗi mục có ô lời đọc riêng, đọc bằng giọng VieNeu. **Tạo lời đọc từ dữ liệu** điền bản nháp từ tên sản phẩm, số sao và nội dung review đã crawl. Đây là mẫu câu, không dùng mô hình AI viết, và không viết thay kết quả test của bạn. Khi có giọng đọc, tiếng gốc của clip giảm xuống 15%; nếu lời đọc dài hơn đoạn đó, khung hình cuối được giữ cho đọc hết.
+Cấu trúc thư mục tài nguyên (đã được tạo sẵn):
 
-Thu thập đánh giá Shopee thành dữ liệu, trên tab **Review Shopee** của giao diện web (có công tắc tải video, tiến độ, nút dừng, bảng xem review và video) hoặc bằng dòng lệnh:
-
-```bash
-uv run threads-crawler shopee-reviews "https://shopee.vn/ten-sp-i.123.456" -n 500
-uv run threads-crawler shopee-reviews -f links.txt --delay 5 --timeout 60 --retries 3
-
-# Chỉ cài phần crawler, không dùng uv:
-pip install -r requirements.txt && playwright install chromium
-python -m threads_crawler.cli shopee-reviews -f links.txt
+```text
+materials/
+├── background_videos/          # Video nền (.mp4/.mov/.mkv/.webm), ngang hay dọc đều tự cắt 9:16
+├── background_musics/
+│   └── <nhóm>/                 # Nhạc nền (.mp3/.wav/.m4a), thư mục con = nhóm (vd: funny, sadness...)
+├── meme_video/
+│   ├── <nhóm>/                 # Meme (.mp4/.mov/.webm/.gif), phông xanh/xanh dương tự tách nền
+│   └── video_của_tôi/          # Clip bạn tự tải lên qua nút "🎞 Thêm video của tôi" trong Trình dựng
+└── sfx/
+    └── <nhóm>/                 # Hiệu ứng âm thanh ngắn (.mp3/.wav/.m4a/.ogg)
 ```
 
-Mỗi sản phẩm có `data/shopee_reviews/<shop>_<item>.jsonl` và `.csv`, toàn bộ gộp ở `all_reviews.jsonl` và `.csv`. Các cột: `product_id`, `product_url`, `review_id`, `username`, `review_content`, `rating`, `review_date`, `video_url`, `video_count`. Nhiều video thì `video_url` cách nhau bằng dấu cách.
+### Tải nhanh meme & SFX bằng dòng lệnh
 
-Chạy lại lệnh để lấy tiếp: đánh giá đã có được bỏ qua, sản phẩm đã hết đánh giá không mở lại (trừ khi thêm `--refresh`). Lỗi mạng và timeout được thử lại, chờ tăng dần. Tool mở cửa sổ trình duyệt; đăng nhập hoặc xác minh thì tự làm trong đó. Nếu quá giờ chờ hoặc API từ chối mà không lấy thêm được gì, cả lô dừng với mã thoát 1, không thử lại, và phần đã lấy được giữ nguyên. Tên người mua được che, ảnh không được lấy.
-
-Thêm `--download-videos` để tải video của người mua vào `data/shopee_reviews/<shop>_<item>_videos/`, chạy lại sẽ thử lại video lỗi. Quyền với video vẫn thuộc về người mua: cần họ đồng ý trước khi đăng lại hoặc dùng để bán hàng. Tab **Sản phẩm** vẫn không tải video.
-
-Thư mục `materials/`:
-
-```
-materials/background_videos/*.mp4          video nền (ngang hay dọc đều được, tự cắt 9:16)
-materials/background_musics/<thư mục>/*.mp3 nhạc nền, thư mục con = nhóm (funny, sadness...)
-materials/meme_video/<thư mục>/*.mp4        meme, phông xanh/xanh dương được tách tự động
+```powershell
+uv run threads-crawler greenscreen -n 50            # tải meme phông xanh (tự phân loại cảm xúc)
+uv run threads-crawler greenscreen -c "cười" -n 20  # chỉ tải meme thuộc nhóm cảm xúc cụ thể
+uv run threads-crawler memes -n 50                  # tải meme từ vlipsy.com
+uv run threads-crawler sfx -n 100                   # tải hiệu ứng âm thanh ngắn từ myinstants.com
 ```
 
-## Dòng lệnh
+> **Quan trọng:** Để xuất được video, bắt buộc phải có ít nhất **1 file video nền** trong `materials/background_videos/`.
 
-```bash
-uv run threads-crawler login                       # chỉ cần nếu Threads bắt đăng nhập
+---
+
+## 5. Cài đặt Watermark, Giọng đọc & GPU NVENC
+
+Bấm nút **⚙️ Cài đặt** trên thanh trên cùng (hoặc sửa trực tiếp file `config.json` ở thư mục gốc):
+
+- **Watermark mặc định:** Nhập tên kênh của bạn (vd `@kenh_cua_ban`), hoặc **để trống để tắt hoàn toàn**. Có thể ghi đè riêng từng video trong bảng *Cài đặt video* của Trình dựng.
+- **Giọng đọc VieNeu-TTS:** Mặc định `Chuẩn (fp32)`. Nếu muốn tạo giọng nhanh hơn, chuyển sang `Nhanh (int8)` trong *Cài đặt video*.
+- **Bộ mã hóa xuất video (`encoder`):**
+  - `auto` (khuyến nghị): Tự động dùng GPU NVIDIA NVENC (`h264_nvenc`) nếu tương thích; nếu không sẽ tự động dùng CPU (`libx264`).
+  - **Lưu ý với FFmpeg 9.1 + RTX 4050:** FFmpeg 9.1 yêu cầu driver NVIDIA từ bản **610.00+** cho `h264_nvenc` (NVENC API 13.1). Nếu máy đang dùng driver cũ hơn (vd `566.26`), hệ thống sẽ tự động dùng CPU `libx264` an toàn mà không bị lỗi; nếu muốn bật tăng tốc GPU NVENC, chỉ cần cập nhật NVIDIA Driver bản mới hơn.
+
+---
+
+## 6. Luồng sử dụng 4 tab chính
+
+1. **Crawl:** Dán link bài Threads cụ thể hoặc nhập `@username` / quản lý **Tài khoản nguồn** để crawl định kỳ.
+2. **Kho bài:** Lọc theo nguồn, tìm kiếm, sắp xếp (`Đang hot`, `Nhiều like nhất`...), gắn sao ★ **Yêu thích**, tick chọn một hoặc nhiều bài rồi bấm **🎬 Tạo video mới** (hoặc **➕ Thêm vào video đang làm**).
+3. **Tạo video (Trình dựng):**
+   - Cột trái: bật/tắt bình luận, đổi thứ tự bài viết, dựng lại thẻ.
+   - Giữa: khung xem trước 9:16 (kéo thẻ để dời, lăn chuột hoặc kéo góc để phóng to/thu nhỏ, bấm `✂ Cắt thẻ` để cắt bớt mép).
+   - Phải: chỉnh chữ hiển thị, lời đọc, giọng đọc từng thẻ, thời gian giữ thẻ, nhạc nền, video nền, giờ hẹn đăng.
+   - Dưới cùng: Timeline 6 hàng (`Chữ`, `Thẻ + giọng`, `Meme`, `SFX`, `Nhạc`, `Nền`) + thư viện Meme / SFX / Nhạc.
+   - Phím tắt: `Space` (phát/dừng), `Delete` (xóa mục đang chọn), `Ctrl+D` (nhân bản thẻ), `Ctrl+Z` (hoàn tác), `←`/`→` (tua 1 giây).
+4. **Video đã xuất:** Xem lại video, đổi giờ hẹn đăng (tự chuyển vào thư mục `data/videos/<YYYY-MM-DD>/`), mở thư mục chứa file, copy đường dẫn hoặc xóa.
+
+---
+
+## 7. Các lệnh CLI hữu ích khác
+
+```powershell
 uv run threads-crawler search "sếp mình" "#congso" -n 30 -r 10 --min-likes 100
-uv run threads-crawler sources -n 10                # bài mới của mọi tài khoản nguồn
-# lọc: --max-age 14 (0 = mọi lúc), --min-replies 3, --tabs both|top|recent, --no-filter
-# bình luận: -r 10 bình luận gốc, --branches 3 nhánh mỗi bình luận (lần tới tận cùng), --expand-pages 60
+uv run threads-crawler sources -n 10        # crawl bài mới từ mọi tài khoản nguồn
 uv run threads-crawler export -o data/export.json
 uv run threads-crawler mark-used <code> [<code> ...]
-uv run threads-crawler greenscreen -n 50           # tải meme phông xanh từ greenscreenmemes.com (tự phân loại cảm xúc)
-uv run threads-crawler greenscreen -c "cười" -n 20 # chỉ tải meme nhóm cảm xúc này
-uv run threads-crawler memes -n 50                 # tải meme từ vlipsy.com
-uv run threads-crawler sfx -n 100                  # tải hiệu ứng âm thanh từ myinstants.com
 ```
 
-## Dữ liệu
+---
 
-- `data/threads.db`: bảng `posts`. `parent_code` NULL là bài gốc; khác NULL là reply. Bài đã làm video được tự động xóa khỏi `posts` (kèm bình luận và media đã tải) và ghi vào bảng `done_posts`, để lần crawl sau không thêm lại.
-- `data/media/<code>/`: ảnh/video đã tải.
-- `data/videos/`: video đã xuất (`.mp4` + ảnh bìa `.jpg`), danh sách lưu ở bảng `videos`.
-- `data/export.json`: dữ liệu xuất ra dạng JSON.
+## 8. Xử lý lỗi thường gặp
 
-## Cách hoạt động
+| Hiện tượng | Nguyên nhân & Cách khắc phục |
+| --- | --- |
+| `Address already in use` / không mở được cổng `8000` | Đã có một cửa sổ `threads-crawler web` khác đang chạy hoặc app khác chiếm cổng `8000`. Tắt cửa sổ cũ hoặc chạy `uv run threads-crawler web --port 8080`. |
+| Crawl báo lỗi trình duyệt / thiếu Chromium | Chưa cài trình duyệt cho Playwright. Chạy: `uv run playwright install chromium`. |
+| Crawl bị đẩy về `/login` hoặc thiếu bình luận | Threads yêu cầu đăng nhập. Chạy `uv run threads-crawler login` bằng tài khoản phụ rồi thử lại. |
+| Lần đầu tạo giọng đọc chờ khoảng 30–60 giây | App đang tải model VieNeu-TTS (~500MB) về `.cache/hf/`. Các lần sau dùng cache nên rất nhanh. |
+| Không bấm được **🎬 Xuất video** | Thiếu video nền trong `materials/background_videos/`. Hãy chép ít nhất 1 file `.mp4` vào thư mục này. |
+| Cảnh báo `NVENC` không khả dụng trong ⚙️ Cài đặt | Driver NVIDIA hiện tại cũ hơn mức FFmpeg 9.1 yêu cầu (610.00+). App vẫn xuất bình thường bằng CPU (`libx264`), hoặc cập nhật NVIDIA Driver để dùng GPU. |
 
-Threads render bằng JS, dữ liệu nằm trong JSON nhúng (`script[data-sjs]`) và các response GraphQL. Crawler bắt cả hai nguồn và nhận diện post theo cấu trúc object (`threads_crawler/extract.py`), nên ít bị ảnh hưởng khi Meta đổi giao diện.
+---
 
-## Lưu ý
+## Lưu ý sử dụng
 
-- Scraping vi phạm điều khoản của Meta. Hãy crawl chậm, số lượng vừa phải, và dùng tài khoản phụ.
-- Khi đăng lên TikTok, hãy ghi nguồn tác giả và thêm giá trị riêng (bình luận, giọng đọc) để tránh vi phạm bản quyền.
+- Scraping vi phạm điều khoản của Meta. Hãy crawl với tần suất vừa phải và dùng tài khoản phụ.
+- Khi đăng lên TikTok, hãy ghi nguồn tác giả và thêm giá trị riêng (bình luận, giọng đọc).

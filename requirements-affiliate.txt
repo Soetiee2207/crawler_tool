@@ -1,0 +1,2 @@
+# Optional decoupled dependencies for Affiliate video downloader
+yt-dlp>=2025.1.15

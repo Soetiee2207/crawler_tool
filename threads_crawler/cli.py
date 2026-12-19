@@ -1,4 +1,4 @@
-"""Command line entry point: `threads-crawler web | login | search | post | user | sources | export | mark-used | memes | sfx | shopee-reviews`."""
+"""Command line entry point: `threads-crawler web | login | search | post | user | sources | export | mark-used | memes | greenscreen | sfx`."""
 
 from __future__ import annotations
 
@@ -6,11 +6,15 @@ import argparse
 import asyncio
 import logging
 from pathlib import Path
+import subprocess
+import sys
 
-from .crawler import BASE_URL, DEFAULT_PROFILE_DIR, open_browser
-from .pipeline import CrawlOptions, CrawlTarget, crawl, parse_post_url, parse_username
-from .quality import QualityFilter
-from .storage import Store
+from core import PROJECT_ROOT
+from pipelines.threads.crawler import BASE_URL, DEFAULT_PROFILE_DIR, open_browser
+from pipelines.threads.paths import migrate_legacy_data, resolve_data_dir
+from pipelines.threads.pipeline import CrawlOptions, CrawlTarget, crawl, parse_post_url, parse_username
+from pipelines.threads.quality import QualityFilter
+from pipelines.threads.storage import Store
 
 log = logging.getLogger("threads_crawler")
 
@@ -101,39 +105,83 @@ def cmd_sfx(args: argparse.Namespace) -> None:
     print(f"Xong: {sum(added.values())} sfx mới trong materials/sfx/ (đã có thì bỏ qua)")
 
 
-async def cmd_shopee_reviews(args: argparse.Namespace) -> None:
-    from . import shopee_reviews as sr
+def cmd_catalog_init(_args: argparse.Namespace) -> None:
+    from core import catalog
 
-    urls = list(args.urls)
-    if args.urls_file:
-        urls += [u.strip() for u in args.urls_file.read_text(encoding="utf-8").splitlines() if u.strip()]
-    refs = []
-    for u in urls:
-        if ref := sr.parse_item_ref(u):
-            refs.append(ref)
-        else:
-            log.warning("Bỏ qua, không phải link sản phẩm shopee.vn có id: %s", u)
-    if not refs:
-        raise SystemExit("Không có link sản phẩm hợp lệ.")
-    out_dir = args.out or args.data / "shopee_reviews"
-    opts = sr.Options(limit=args.limit, delay=args.delay, item_delay=args.item_delay, timeout=args.timeout,
-                      retries=args.retries, profile=args.shopee_profile, download_videos=args.download_videos,
-                      refresh=args.refresh)
-    results = await sr.crawl_reviews(refs, out_dir, opts)
-    for r in results:
-        print(f"{r.ref.stem}: {r.status}, {r.total} đánh giá (+{r.added}) -> {r.path}" + (f" [{r.error}]" if r.error else ""))
-        if args.download_videos:
-            print(f"  Video: +{r.videos_saved}, lỗi {r.videos_failed}")
-    print(f"Tổng hợp: {out_dir / sr.ALL_REVIEWS} và file .csv cùng tên")
-    if len(results) < len(refs):
-        print(f"Chưa chạy {len(refs) - len(results)} sản phẩm do bị dừng giữa chừng.")
-    if len(results) < len(refs) or any(r.status in {"blocked", "error"} for r in results):
-        raise SystemExit(1)
+    cat = catalog.scan_and_merge_catalog()
+    print(
+        f"Đã cập nhật {catalog.CATALOG_PATH}: "
+        f"{len(cat.memes)} memes, {len(cat.sfx)} sfx, {len(cat.bgm)} bgm, {len(cat.voices)} voice roles."
+    )
+
+
+def cmd_crawl_memes(args: argparse.Namespace) -> None:
+    from core.asset_crawlers.memescreens import MemeScreensCrawlOptions, crawl_memescreens
+
+    opts = MemeScreensCrawlOptions(
+        sort=args.sort,
+        category=args.category or "",
+        query=args.query or "",
+        limit=args.limit,
+        pages=args.pages,
+        max_duration=args.max_duration,
+        min_upvotes=args.min_upvotes,
+        auto_tag_ai=args.ai_tag,
+    )
+    res = crawl_memescreens(opts)
+    print(f"Xong memescreens: +{res['added_count']} meme mới (bỏ qua {res['skipped']} trùng, AI gán {res['tagged_count']} mục)")
+
+
+def cmd_crawl_sfx(args: argparse.Namespace) -> None:
+    from core.asset_crawlers.audibleatlas import AudibleAtlasCrawlOptions, crawl_audibleatlas
+
+    opts = AudibleAtlasCrawlOptions(
+        country=args.country,
+        view=args.view,
+        query=args.query or "",
+        limit=args.limit,
+        pages=args.pages,
+        max_duration=args.max_duration,
+        min_favorites=args.min_favorites,
+        sfx_category_filter=args.category_filter,
+        auto_tag_ai=args.ai_tag,
+    )
+    res = crawl_audibleatlas(opts)
+    print(f"Xong audibleatlas: +{res['added_count']} sfx mới (bỏ qua {res['skipped']} trùng, AI gán {res['tagged_count']} mục)")
+
+
+def cmd_install_shortcut(args: argparse.Namespace) -> None:
+    """Tạo shortcut 'Threads Studio.lnk' trên Desktop trỏ tới pythonw.exe + launcher.pyw + app_icon.ico."""
+    if sys.platform != "win32":
+        raise RuntimeError("install-shortcut chỉ hỗ trợ Windows")
+    launcher = PROJECT_ROOT / "launcher.pyw"
+    if not launcher.exists():
+        raise FileNotFoundError(f"Thiếu {launcher}")
+    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    if not pythonw.exists():
+        pythonw = Path(sys.executable)
+    icon = PROJECT_ROOT / "threads_crawler" / "assets" / "app_icon.ico"
+    name = args.name.strip() or "Threads Studio"
+    ps = (
+        "$ws = New-Object -ComObject WScript.Shell; "
+        "$desk = [Environment]::GetFolderPath('Desktop'); "
+        f"$lnk = Join-Path $desk '{name}.lnk'; "
+        "$sc = $ws.CreateShortcut($lnk); "
+        f"$sc.TargetPath = '{str(pythonw)}'; "
+        f"$sc.Arguments = '\"{str(launcher)}\"'; "
+        f"$sc.WorkingDirectory = '{str(PROJECT_ROOT)}'; "
+        + (f"$sc.IconLocation = '{str(icon)},0'; " if icon.exists() else "")
+        + "$sc.Description = 'Threads Studio - AI TikTok Video Maker'; "
+        "$sc.Save(); "
+        "Write-Output $lnk"
+    )
+    res = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, check=True)
+    print(f"Đã tạo shortcut ngoài Desktop: {res.stdout.strip()}")
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="threads-crawler", description="Crawl dữ liệu Threads")
-    parser.add_argument("--data", type=Path, default=Path("data"), help="Thư mục lưu dữ liệu (mặc định: data)")
+    parser.add_argument("--data", type=Path, default=resolve_data_dir(), help="Thư mục lưu dữ liệu (mặc định: workspace/threads hoặc data)")
     parser.add_argument("--profile", type=Path, default=DEFAULT_PROFILE_DIR, help="Thư mục profile trình duyệt")
     parser.add_argument("-v", "--verbose", action="store_true")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -171,7 +219,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("sources", parents=[crawl_opts], help="Crawl bài mới của mọi tài khoản nguồn")
 
     e = sub.add_parser("export", help="Xuất dữ liệu ra JSON (bài gốc kèm replies)")
-    e.add_argument("-o", "--out", type=Path, default=Path("data/export.json"))
+    e.add_argument("-o", "--out", type=Path, default=PROJECT_ROOT / "data" / "export.json")
     e.add_argument("-q", "--query", help="Chỉ xuất bài của từ khóa này")
 
     m = sub.add_parser("mark-used", help="Đánh dấu bài đã làm video (xóa khỏi kho)")
@@ -197,19 +245,31 @@ def build_parser() -> argparse.ArgumentParser:
     sx.add_argument("--pages", type=int, default=3, help="Số trang mỗi nguồn (mặc định 3)")
     sx.add_argument("--max-duration", type=float, default=6, help="Bỏ âm thanh dài hơn N giây (mặc định 6)")
 
-    sr = sub.add_parser("shopee-reviews", help="Thu thập đánh giá sản phẩm Shopee ra JSONL và CSV (chạy lại để lấy tiếp)")
-    sr.add_argument("urls", nargs="*", help="Link sản phẩm shopee.vn")
-    sr.add_argument("-f", "--urls-file", type=Path, help="File chứa link, mỗi dòng một link")
-    sr.add_argument("-n", "--limit", type=int, default=200, help="Số đánh giá tối đa mỗi sản phẩm (mặc định 200)")
-    sr.add_argument("-o", "--out", type=Path, help="Thư mục kết quả (mặc định: <data>/shopee_reviews)")
-    sr.add_argument("--timeout", type=float, default=45, help="Số giây tối đa mỗi lần tải trang, thao tác, tải video (mặc định 45)")
-    sr.add_argument("--retries", type=int, default=2, help="Số lần thử lại khi lỗi mạng hoặc timeout (mặc định 2)")
-    sr.add_argument("--refresh", action="store_true", help="Quét lại cả sản phẩm lần trước đã hết đánh giá")
-    sr.add_argument("--download-videos", action="store_true", help="Tải video của người mua vào <shop>_<item>_videos/")
-    sr.add_argument("--delay", type=float, default=3, help="Số giây giữa hai trang đánh giá (mặc định 3)")
-    sr.add_argument("--item-delay", type=float, default=10, help="Số giây giữa hai sản phẩm (mặc định 10)")
-    sr.add_argument("--shopee-profile", type=Path, default=Path(".browser_profile_shopee"),
-                    help="Thư mục profile trình duyệt Shopee")
+    sub.add_parser("catalog-init", help="Quét thư mục materials/ và tạo/cập nhật assets_catalog.json")
+
+    cm = sub.add_parser("crawl-memes", help="Tải meme từ memescreens.com + tự gán metadata AI")
+    cm.add_argument("--sort", choices=["trending", "newest", "popular"], default="trending")
+    cm.add_argument("-c", "--category", default="", help="Nhóm: Funny, Reactions, Effects, Animals...")
+    cm.add_argument("-q", "--query", default="", help="Từ khóa tìm kiếm")
+    cm.add_argument("-n", "--limit", type=int, default=20)
+    cm.add_argument("--pages", type=int, default=3)
+    cm.add_argument("--max-duration", type=float, default=12.0)
+    cm.add_argument("--min-upvotes", type=int, default=0)
+    cm.add_argument("--no-ai-tag", dest="ai_tag", action="store_false", default=True)
+
+    cs = sub.add_parser("crawl-sfx", help="Tải SFX từ audibleatlas.com + tự gán metadata AI")
+    cs.add_argument("--country", choices=["vn", "us", "global"], default="vn")
+    cs.add_argument("--view", choices=["trending", "popular", "newest"], default="trending")
+    cs.add_argument("-q", "--query", default="", help="Từ khóa tìm kiếm")
+    cs.add_argument("-n", "--limit", type=int, default=30)
+    cs.add_argument("--pages", type=int, default=3)
+    cs.add_argument("--max-duration", type=float, default=5.0)
+    cs.add_argument("--min-favorites", type=int, default=0)
+    cs.add_argument("--category-filter", choices=["all", "transition", "reaction"], default="all")
+    cs.add_argument("--no-ai-tag", dest="ai_tag", action="store_false", default=True)
+
+    sc = sub.add_parser("install-shortcut", help="Tạo icon shortcut 'Threads Studio' trên màn hình Desktop")
+    sc.add_argument("--name", default="Threads Studio", help="Tên shortcut (mặc định: Threads Studio)")
     return parser
 
 
@@ -240,8 +300,14 @@ def main() -> None:
             asyncio.run(cmd_greenscreen(args))
         case "sfx":
             cmd_sfx(args)
-        case "shopee-reviews":
-            asyncio.run(cmd_shopee_reviews(args))
+        case "catalog-init":
+            cmd_catalog_init(args)
+        case "crawl-memes":
+            cmd_crawl_memes(args)
+        case "crawl-sfx":
+            cmd_crawl_sfx(args)
+        case "install-shortcut":
+            cmd_install_shortcut(args)
 
 
 if __name__ == "__main__":

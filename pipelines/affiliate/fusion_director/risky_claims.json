@@ -1,0 +1,29 @@
+{
+  "version": "1.0",
+  "rules": [
+    {
+      "category": "cam_ket_y_te",
+      "severity": "high",
+      "patterns": ["chữa khỏi", "trị dứt điểm", "đặc trị", "phòng ngừa ung thư", "tiêu diệt tận gốc"],
+      "suggestion": "Thay bằng 'hỗ trợ làm dịu / hỗ trợ cải thiện cảm giác' để tránh bị khóa giỏ TikTok Shop."
+    },
+    {
+      "category": "cam_ket_tuyet_doi",
+      "severity": "high",
+      "patterns": ["cam kết 100%", "đảm bảo 100%", "hiệu quả tức thì", "sau 1 đêm", "thần tốc", "vĩnh viễn"],
+      "suggestion": "Thay bằng trải nghiệm cá nhân cụ thể (vd: 'cảm nhận rõ hơn sau 1-2 tuần dùng đều')."
+    },
+    {
+      "category": "so_sanh_nhat",
+      "severity": "medium",
+      "patterns": ["rẻ nhất thị trường", "tốt nhất thế giới", "số 1 việt nam", "duy nhất hôm nay", "không đâu bằng"],
+      "suggestion": "Đổi thành 'giá mềm trong tầm', 'đang có ưu đãi hôm nay' để tránh vi phạm quảng cáo phóng đại."
+    },
+    {
+      "category": "gia_tri_ao",
+      "severity": "medium",
+      "patterns": ["trúng thưởng", "miễn phí hoàn toàn", "freeship 0đ toàn bộ", "tặng tiền mặt"],
+      "suggestion": "Nêu đúng giá thực tế đã xác nhận hôm nay."
+    }
+  ]
+}
