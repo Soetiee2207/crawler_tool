@@ -5,7 +5,7 @@ import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import type { AppConfig, JobInfo } from "@/types";
+import type { AppConfig, JobInfo, VoiceInfo } from "@/types";
 import { JobCenterPopover } from "./JobCenterPopover";
 import { SettingsDialog } from "./SettingsDialog";
 
@@ -36,6 +36,7 @@ interface TopbarProps {
   onRefreshJobs: () => void;
   config: AppConfig | null;
   onConfigSaved: (cfg: AppConfig) => void;
+  voices: VoiceInfo[];
   dark: boolean;
   onToggleDark: () => void;
 }
@@ -50,6 +51,7 @@ export function Topbar({
   onRefreshJobs,
   config,
   onConfigSaved,
+  voices,
   dark,
   onToggleDark,
 }: TopbarProps) {
@@ -139,6 +141,7 @@ export function Topbar({
         onOpenChange={setSettingsOpen}
         config={config}
         onConfigSaved={onConfigSaved}
+        voices={voices}
       />
 
       <ConfirmDialog

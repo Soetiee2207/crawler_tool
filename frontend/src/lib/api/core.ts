@@ -38,6 +38,7 @@ export const coreApi = {
   getVoices: () => request<VoiceInfo[]>("/api/voices"),
   getJobs: () => request<JobInfo[]>("/api/jobs"),
   cancelJob: (id: number) => request<{ ok: boolean }>(`/api/jobs/${id}/cancel`, { method: "POST" }),
+  retryJob: (id: number) => request<JobInfo>(`/api/jobs/${id}/retry`, { method: "POST" }),
   clearFinishedJobs: () => request<{ ok: boolean; removed: number }>("/api/jobs/finished", { method: "DELETE" }),
 
   getCatalog: () => request<AssetCatalog>("/api/catalog"),

@@ -140,9 +140,10 @@ def _default_voices(existing: dict[str, VoiceRole] | None = None) -> dict[str, V
     except Exception:
         available = []
 
+    default_voice = tts.get_default_voice()
     males = [v["id"] for v in available if str(v.get("gender", "")).lower() in {"male", "nam", "m"}]
     females = [v["id"] for v in available if str(v.get("gender", "")).lower() in {"female", "nữ", "nu", "f"}]
-    all_ids = [v["id"] for v in available] or [tts.DEFAULT_VOICE]
+    all_ids = [v["id"] for v in available] or ([default_voice] if default_voice else [])
     if not males:
         males = all_ids
     if not females:
@@ -161,12 +162,12 @@ def _default_voices(existing: dict[str, VoiceRole] | None = None) -> dict[str, V
             )
             continue
         if key == "narrator":
-            vid = tts.DEFAULT_VOICE if tts.DEFAULT_VOICE in all_ids else males[0]
+            vid = default_voice if default_voice in all_ids else (males[0] if males else default_voice)
         elif gender == "female":
-            vid = females[f_idx % len(females)]
+            vid = females[f_idx % len(females)] if females else default_voice
             f_idx += 1
         else:
-            vid = males[m_idx % len(males)]
+            vid = males[m_idx % len(males)] if males else default_voice
             m_idx += 1
         out[key] = VoiceRole(voice_id=vid, gender=gender, role=role_desc)
     return out

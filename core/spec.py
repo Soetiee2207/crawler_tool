@@ -164,6 +164,17 @@ class OverlayItem(BaseModel):
     text_color: str = "#FFFFFF"
 
 
+class AntiDupConfig(BaseModel):
+    enabled: bool = True
+    zoom_min: float = Field(1.01, ge=1.0, le=1.10)
+    zoom_max: float = Field(1.03, ge=1.0, le=1.10)
+    brightness_delta: float = Field(0.025, ge=0.0, le=0.10)
+    contrast_delta: float = Field(0.03, ge=0.0, le=0.10)
+    saturation_delta: float = Field(0.03, ge=0.0, le=0.10)
+    allow_hflip: bool = False
+    seed: int | None = None
+
+
 class RenderSpec(BaseModel):
     """Neutral schema v1.0 shared across vertical video pipelines."""
 
@@ -178,7 +189,7 @@ class RenderSpec(BaseModel):
     background: BackgroundSpec
     card_layout_preset: CardLayoutPreset = "center"
     overlays: list[OverlayItem] = []
-    voice: str = tts.DEFAULT_VOICE
+    voice: str = Field(default_factory=lambda: tts.get_default_voice())
     precision: Literal["fp32", "int8"] = "fp32"
     speed: float = Field(1.1, ge=0.7, le=1.8)
     gap: float = Field(0.30, ge=0, le=5)
@@ -190,3 +201,4 @@ class RenderSpec(BaseModel):
     hide_card_during_meme: bool = False
     mute_meme_audio_during_tts: bool = True
     watermark: str | None = None
+    anti_dup: AntiDupConfig | None = None

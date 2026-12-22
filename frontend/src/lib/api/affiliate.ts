@@ -87,14 +87,14 @@ export const affiliateApi = {
       method: "PUT",
       json: draft,
     }),
-  affPreview: (pid: string, card_layout_preset: string) =>
+  affPreview: (pid: string, card_layout_preset: string, voice?: string) =>
     request<{ url: string; duration: number }>(`/api/affiliate/products/${encodeURIComponent(pid)}/preview`, {
       method: "POST",
-      json: { card_layout_preset },
+      json: voice ? { card_layout_preset, voice } : { card_layout_preset },
     }),
-  affRender: (pid: string, card_layout_preset: string) =>
+  affRender: (pid: string, card_layout_preset: string, voice?: string) =>
     request<JobInfo>(`/api/affiliate/products/${encodeURIComponent(pid)}/render`, {
       method: "POST",
-      json: { card_layout_preset },
+      json: voice ? { card_layout_preset, voice } : { card_layout_preset },
     }),
 };

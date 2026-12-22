@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight, Loader2, Square, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Loader2, RotateCcw, Square, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,19 @@ export function JobCenterPopover({ jobs, onRefreshJobs }: JobCenterPopoverProps)
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const running = jobs.filter((j) => j.status === "running" || j.status === "queued");
   const currentJob = running[0];
-  const hasFinished = jobs.some((j) => j.status === "done" || j.status === "error" || j.status === "cancelled");
+  const hasFinished = jobs.some(
+    (j) => j.status === "done" || j.status === "failed" || j.status === "error" || j.status === "cancelled"
+  );
+
+  async function handleRetry(id: number) {
+    try {
+      await api.retryJob(id);
+      onRefreshJobs();
+      toast.success("Đã đưa tác vụ vào hàng đợi chạy lại");
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  }
 
   async function handleCancel(id: number) {
     try {
@@ -97,7 +109,7 @@ export function JobCenterPopover({ jobs, onRefreshJobs }: JobCenterPopoverProps)
                       variant={
                         j.status === "done"
                           ? "success"
-                          : j.status === "error"
+                          : j.status === "failed" || j.status === "error"
                             ? "destructive"
                             : j.status === "running"
                               ? "warning"
@@ -140,6 +152,17 @@ export function JobCenterPopover({ jobs, onRefreshJobs }: JobCenterPopoverProps)
                       onClick={() => handleCancel(j.id)}
                     >
                       <Square className="h-3 w-3 mr-1" /> Dừng
+                    </Button>
+                  )}
+
+                  {(j.status === "failed" || j.status === "error" || j.status === "cancelled") && j.can_retry && (
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      className="h-6 px-2 text-[11px]"
+                      onClick={() => handleRetry(j.id)}
+                    >
+                      <RotateCcw className="h-3 w-3 mr-1" /> Thử lại
                     </Button>
                   )}
                 </div>

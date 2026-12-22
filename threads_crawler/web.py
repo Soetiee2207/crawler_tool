@@ -160,12 +160,23 @@ def create_app(data_dir: Path | None = None, profile: Path = DEFAULT_PROFILE_DIR
     @app.get("/api/config")
     def get_app_config():
         cfg = config.load_config()
-        return cfg.model_dump() | {"nvenc_available": renderer.nvenc_available()}
+        return cfg.model_dump() | {
+            "nvenc_available": renderer.nvenc_available(),
+            "resolved_default_voice": tts.get_default_voice(),
+        }
 
     @app.put("/api/config")
     def update_app_config(req: config.AppConfig):
-        cfg = config.save_config(req)
-        return cfg.model_dump() | {"nvenc_available": renderer.nvenc_available()}
+        voice_id = req.default_voice.strip()
+        if voice_id:
+            valid_ids = tts.available_voice_ids()
+            if valid_ids and voice_id not in valid_ids:
+                raise HTTPException(400, f"Giọng đọc không tồn tại: {voice_id}")
+        cfg = config.save_config(req.model_copy(update={"default_voice": voice_id}))
+        return cfg.model_dump() | {
+            "nvenc_available": renderer.nvenc_available(),
+            "resolved_default_voice": tts.get_default_voice(),
+        }
 
     @app.get("/api/storage/stats")
     def get_storage_stats():
@@ -233,6 +244,16 @@ def create_app(data_dir: Path | None = None, profile: Path = DEFAULT_PROFILE_DIR
         if not jobs.cancel(job_id):
             raise HTTPException(400, "Tác vụ đã xong hoặc không tồn tại")
         return {"ok": True}
+
+    @app.post("/api/jobs/{job_id}/retry")
+    def retry_job(job_id: int):
+        try:
+            new_job = jobs.retry(job_id)
+        except KeyError:
+            raise HTTPException(404, "Không tìm thấy tác vụ")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return jobs.get(new_job.id)
 
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: int):

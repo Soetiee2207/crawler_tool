@@ -90,7 +90,7 @@ export default function App() {
                   },
                 },
               });
-            } else if (j.kind === "render") {
+            } else if (j.kind === "render" || j.queue_name === "render" || j.kind.endsWith("_render")) {
               refreshProjects();
               toast.success(`Xuất video xong: ${j.title}`, {
                 action: {
@@ -110,7 +110,7 @@ export default function App() {
                 },
               });
             }
-          } else if (j.status === "error") {
+          } else if (j.status === "failed" || j.status === "error") {
             toast.error(`Lỗi: ${j.title} — ${j.error || "Xem chi tiết ở Tác vụ"}`);
           }
         }
@@ -177,13 +177,17 @@ export default function App() {
         sfx: [],
         music: music ? [{ id: "m1", path: music.path, start: 0, end: null, volume: 0.4 }] : [],
         background: bg ? { path: bg.path, start: bgStart } : { path: "", start: 0 },
-        voice: catalog?.voices.narrator?.voice_id || "Hải Đăng",
+        voice: config?.default_voice || catalog?.voices.narrator?.voice_id || voices[0]?.id || "",
         precision: "fp32",
         speed: 1.1,
         gap: 0.3,
         silent: 2.5,
         theme: config?.default_theme || "light",
         auto_ducking: config?.auto_ducking ?? true,
+        anti_dup: {
+          enabled: config?.anti_dup_enabled ?? true,
+          allow_hflip: config?.anti_dup_hflip ?? false,
+        },
         lock_meme_duration: true,
         wait_for_memes: true,
         hide_card_during_meme: false,
@@ -212,6 +216,7 @@ export default function App() {
           onRefreshJobs={refreshJobs}
           config={config}
           onConfigSaved={setConfig}
+          voices={voices}
           dark={dark}
           onToggleDark={() => setDark((d) => !d)}
         />
@@ -264,7 +269,13 @@ export default function App() {
               onBackToReview={() => setTab("review")}
             />
           )}
-          {tab === "affiliate" && <AffiliatePage onRenderStarted={() => refreshJobs()} />}
+          {tab === "affiliate" && (
+            <AffiliatePage
+              voices={voices}
+              defaultVoice={config?.default_voice || config?.resolved_default_voice || voices[0]?.id || ""}
+              onRenderStarted={() => refreshJobs()}
+            />
+          )}
           {tab === "catalog" && (
             <AssetsCatalogPage
               catalog={catalog}

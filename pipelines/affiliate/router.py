@@ -90,6 +90,7 @@ class AffiliateDirectRequest(BaseModel):
 
 class AffiliateRenderRequest(BaseModel):
     card_layout_preset: CardLayoutPreset = "top_compact"
+    voice: str | None = None
 
 
 def _vault_item_dict(item, product_id: str) -> dict:
@@ -391,6 +392,7 @@ def create_router(jobs: JobManager | None = None, base_dir: Path | None = None) 
                 preflight_affiliate,
                 pid,
                 card_layout_preset=req.card_layout_preset,
+                voice=req.voice,
                 base_dir=base_dir,
             )
         except (NoApprovedBrollError, PriceNotConfirmedError, ValueError) as e:
@@ -404,33 +406,65 @@ def create_router(jobs: JobManager | None = None, base_dir: Path | None = None) 
                 preview_affiliate,
                 pid,
                 card_layout_preset=req.card_layout_preset,
+                voice=req.voice,
                 base_dir=base_dir,
             )
         except (NoApprovedBrollError, PriceNotConfirmedError, ValueError) as e:
             raise HTTPException(400, str(e))
         return {"url": f"/preview/{out_path.name}?v={int(time.time())}", "duration": duration}
 
-    @router.post("/products/{product_id}/render")
-    def affiliate_render(product_id: str, req: AffiliateRenderRequest):
-        pid = safe_product_id(product_id)
-        # Validate hard guardrails immediately before enqueueing job
-        try:
-            from .review import build_render_spec
+    def _submit_affiliate_render(pid: str, card_layout_preset: CardLayoutPreset, voice: str | None = None):
+        from .review import build_render_spec
 
-            build_render_spec(pid, card_layout_preset=req.card_layout_preset, base_dir=base_dir)
-        except (NoApprovedBrollError, PriceNotConfirmedError, ValueError) as e:
-            raise HTTPException(400, str(e))
+        spec = build_render_spec(pid, card_layout_preset=card_layout_preset, voice=voice, base_dir=base_dir)
+        prefetch_items = [
+            (seg.read_text.strip(), seg.voice or spec.voice, spec.precision)
+            for seg in spec.segments
+            if seg.read_text.strip()
+        ]
+        retry_payload = {
+            "product_id": pid,
+            "card_layout_preset": card_layout_preset,
+            "voice": voice,
+        }
 
         def run(progress):
             return render_affiliate(
                 pid,
-                card_layout_preset=req.card_layout_preset,
+                card_layout_preset=card_layout_preset,
+                voice=voice,
                 store=store,
                 base_dir=base_dir,
                 on_progress=progress,
             )
 
-        return job_mgr.submit("render", f"Affiliate: {pid}", run, [f"preset={req.card_layout_preset}"])
+        return job_mgr.submit(
+            "affiliate_render",
+            f"Affiliate: {pid}",
+            run,
+            [f"preset={card_layout_preset}"],
+            queue_name="render",
+            retry_payload=retry_payload,
+            prefetch_items=prefetch_items,
+        )
+
+    job_mgr.register_retry_handler(
+        "affiliate_render",
+        lambda p: _submit_affiliate_render(
+            p["product_id"],
+            p.get("card_layout_preset", "top_compact"),
+            p.get("voice"),
+        ),
+    )
+
+    @router.post("/products/{product_id}/render")
+    def affiliate_render(product_id: str, req: AffiliateRenderRequest):
+        pid = safe_product_id(product_id)
+        try:
+            job = _submit_affiliate_render(pid, req.card_layout_preset, req.voice)
+        except (NoApprovedBrollError, PriceNotConfirmedError, ValueError) as e:
+            raise HTTPException(400, str(e))
+        return job_mgr.get(job.id)
 
     @router.get("/videos")
     def list_affiliate_videos(product_id: str | None = None):

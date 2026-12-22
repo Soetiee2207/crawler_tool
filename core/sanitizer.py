@@ -179,10 +179,17 @@ def split_segment_by_duration(
     return [first, second]
 
 
-def clamp_meme_duration(duration: float | None, source_duration: float) -> float:
-    """Khóa thời lượng meme trong khoảng 2.0–4.0 giây (không vượt quá độ dài file gốc)."""
-    target = 3.0 if duration is None else float(duration)
-    clamped = max(2.0, min(target, 4.0))
+def clamp_meme_duration(
+    duration: float | None,
+    source_duration: float,
+    *,
+    min_sec: float = 2.0,
+    max_sec: float = 4.0,
+    default_sec: float = 3.0,
+) -> float:
+    """Khóa thời lượng meme trong khoảng [min_sec, max_sec] giây (không vượt quá độ dài file gốc)."""
+    target = default_sec if duration is None else float(duration)
+    clamped = max(min_sec, min(target, max_sec))
     if source_duration and source_duration > 0:
         return round(min(source_duration, clamped), 2)
     return round(clamped, 2)

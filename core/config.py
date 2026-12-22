@@ -21,6 +21,9 @@ class AppConfig(BaseModel):
     ai_timeout: int = 90
     default_theme: Literal["light", "dark"] = "light"
     auto_ducking: bool = True
+    default_voice: str = ""
+    anti_dup_enabled: bool = True
+    anti_dup_hflip: bool = False
 
 
 def load_config(path: Path = CONFIG_PATH) -> AppConfig:

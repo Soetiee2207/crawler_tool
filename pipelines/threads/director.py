@@ -43,7 +43,7 @@ class AIScriptScene(BaseModel):
         "after_tts",
         description="after_tts = chạy ngay sau khi đọc hết câu; end = chạy ở 35% cuối câu; start = đầu scene",
     )
-    meme_duration: float | None = Field(None, description="Thời lượng meme từ 2.0 đến 4.0 giây, hoặc null")
+    meme_duration: float | None = Field(None, description="Thời lượng meme từ 1.2 đến 2.2 giây, hoặc null")
     sfx_id: str | None = Field(None, description="ID sfx từ catalog hoặc null")
 
 
@@ -51,7 +51,35 @@ class AIScriptPlan(BaseModel):
     title: str = Field(description="Tiêu đề ngắn 5-8 từ cho video")
     bgm_mood: Literal["funny_upbeat", "drama_tension", "chill", "sad"]
     bgm_id: str | None = Field(None, description="ID nhạc nền trong catalog khớp với bgm_mood")
+    caption: str = Field(
+        default="",
+        description="Caption đăng TikTok 1-2 dòng ngắn, kết bằng 1 câu hỏi mở kích thích người xem tranh luận/comment",
+    )
+    hashtags: list[str] = Field(
+        default_factory=list,
+        description="3-5 hashtag tiếng Việt không dấu hoặc có dấu đúng chủ đề video, KHÔNG dùng hashtag rác như #fyp #xuhuong #viral",
+    )
     scenes: list[AIScriptScene] = Field(min_length=1, max_length=12)
+
+
+def _normalize_hashtags(raw: list[str] | None) -> list[str]:
+    banned = {"#fyp", "#xuhuong", "#viral"}
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw or []:
+        tag = str(item).strip().replace(" ", "")
+        if not tag:
+            continue
+        if not tag.startswith("#"):
+            tag = f"#{tag}"
+        low = tag.lower()
+        if low in banned or low in seen:
+            continue
+        seen.add(low)
+        out.append(tag)
+        if len(out) >= 5:
+            break
+    return out
 
 
 class RawCommentInput(BaseModel):
@@ -74,7 +102,7 @@ class DirectRequest(BaseModel):
 
 class PacingCheckRequest(BaseModel):
     segments: list[Segment]
-    voice: str = tts.DEFAULT_VOICE
+    voice: str = Field(default_factory=lambda: tts.get_default_voice())
     precision: Literal["fp32", "int8"] = "fp32"
     speed: float = Field(1.1, ge=0.7, le=1.8)
 
@@ -240,28 +268,39 @@ def _build_prompt(
         )
 
     return (
-        "Bạn là Đạo diễn Kịch bản TikTok chuyên chuyển thể bài viết + bình luận Threads thành video ngắn triệu view.\n"
+        "Bạn là Đạo diễn Kịch bản TikTok chuyên chuyển thể bài viết + bình luận Threads thành video ngắn giữ chân người xem cực cao.\n"
         f"{tool_instruction}"
         "QUY TẮC BẮT BUỘC:\n"
-        "1. ĐỘ DÀI: Tổng số từ của toàn bộ `tts_text` trong các scenes PHẢI nằm trong khoảng 110–160 từ tiếng Việt (~35–55 giây). "
-        "Nếu bài gốc dài/tâm sự rườm rà, hãy tự tóm tắt sắc bén, cắt bỏ đoạn mào đầu, đi thẳng vào tình huống gây ức chế/tò mò ngay câu đầu tiên.\n"
-        "2. LỌC COMMENT: Chỉ lấy bình luận của NGƯỜI XEM KHÁC (tuyệt đối KHÔNG lấy câu trả lời của chủ bài viết, KHÔNG lấy câu vô nghĩa kiểu 'mình gửi ảnh rồi nha', '4K', 'hóng', 'xin link', tag tên). "
-        "Chọn 4–6 comment mặn/gắt/gây tranh luận hoặc meme ảnh hài nhất và sắp xếp theo mạch cao trào.\n"
-        "3. TÁCH ĐÔI & ĐỒNG BỘ 1-1 VĂN BẢN MỖI SCENE:\n"
+        "1. ĐỘ DÀI TỐI ƯU (RETENTION): Tổng số từ của toàn bộ `tts_text` trong các scenes PHẢI nằm trong khoảng **85–125 từ tiếng Việt (~25–40 giây)** "
+        "để tối đa tỷ lệ xem hết video.\n"
+        "2. HOOK 3 GIÂY ĐẦU (BẮT BUỘC CHO SCENE 1 — `source_type: \"post\"`):\n"
+        "   - Câu đầu tiên của `post` PHẢI ngắn gọn (**tối đa 12–15 từ**), đi thẳng vào mâu thuẫn, tình huống tréo ngoe hoặc câu hỏi gây tò mò ngay lập tức.\n"
+        "   - Cắt bỏ hoàn toàn lời chào/mào đầu dài dòng.\n"
+        "   - Toàn bộ Scene 1 KHÔNG quá **35 từ** để vào comment đầu tiên thật nhanh.\n"
+        "3. NHỊP DỰNG & LỌC COMMENT: Chỉ lấy bình luận của NGƯỜI XEM KHÁC (tuyệt đối KHÔNG lấy câu trả lời của chủ bài viết, "
+        "KHÔNG lấy câu vô nghĩa kiểu 'mình gửi ảnh rồi nha', '4K', 'hóng', 'xin link', tag tên). "
+        "Chọn **3–5 comment** đắt giá nhất, mỗi comment ngắn gọn sắc bén (ưu tiên **10–25 từ/comment**), "
+        "sắp xếp theo mạch tăng dần độ bất ngờ/tranh luận; comment cuối phải là cú chốt mặn nhất hoặc quan điểm gây tranh cãi để kéo bình luận.\n"
+        "4. TÁCH ĐÔI & ĐỒNG BỘ 1-1 VĂN BẢN MỖI SCENE:\n"
         "   - `display_text`: Văn bản sạch hiển thị trên thẻ Threads (tối đa 3–5 dòng, không Markdown ** __ #, không URL). "
         "Được phép sửa lỗi gõ sai dấu tiếng Việt rõ ràng theo ngữ cảnh (vd: `tụi`->`tui`, `khẩn`->`khấn`), giữ nguyên giọng văn tự nhiên.\n"
         "   - `tts_text`: PHẢI bám sát 100% nội dung và cấu trúc của `display_text`. CHỈ ĐƯỢC PHÉP phiên âm số, ký hiệu, viết tắt, teencode "
         "(vd: `ko`->`không`, `dc`->`được`, `500k`->`năm trăm ca`, `ngày 15`->`ngày mười lăm`, `%`->`phần trăm`, `:`->`,`). "
         "CẤM TUYỆT ĐỐI tự thêm từ cảm thán (như `á má`, `trời ơi`, `tôi...`) hoặc viết lại câu làm sai khác với `display_text`.\n"
-        "4. ĐẠO DIỄN ÂM THANH & HÌNH ẢNH:\n"
+        "5. ĐẠO DIỄN ÂM THANH & HÌNH ẢNH:\n"
         "   - Chọn `bgm_mood` (`funny_upbeat`, `drama_tension`, `chill`, `sad`) và `bgm_id` khớp trong `assets_catalog.bgm`.\n"
         "   - Bài gốc (`source_type: \"post\"`) dùng `voice_role: \"narrator\"`; nếu `post.has_image` là true thì đặt `use_original_image: true`.\n"
         f"{vision_rule}"
         "   - Các comment (`source_type: \"comment\"`) luân phiên `voice_role` Nam/Nữ (`comment_female_1`, `comment_male_1`, `comment_female_2`, `comment_male_2`).\n"
-        "   - Chọn `meme_id` từ `assets_catalog.memes` ở 2–3 điểm cao trào (CHỈ cho scene không có ảnh meme bình luận), `meme_duration` từ 2.0 đến 4.0, "
+        "   - Chọn `meme_id` từ `assets_catalog.memes`: CHỈ dùng **1–2 meme ngắn** ở đúng điểm nhấn để tạo pattern interrupt (KHÔNG lạm dụng gây loãng, "
+        "CHỈ cho scene không có ảnh meme bình luận), `meme_duration` từ **1.2 đến 2.2** giây, "
         "và đặt `meme_trigger` là `\"after_tts\"` (bắt buộc chạy sau khi đọc hết câu, không bật giữa thoại).\n"
-        "   - Chọn `sfx_id` từ `assets_catalog.sfx`: nếu scene đã có `meme_id` mà meme đó có `has_audio: true` thì KHÔNG chọn SFX loại `reaction` (chỉ được chọn tối đa SFX loại `transition` siêu ngắn đầu cảnh, hoặc để null).\n"
+        "   - Chọn `sfx_id` từ `assets_catalog.sfx`: nếu scene đã có `meme_id` mà meme đó có `has_audio: true` thì KHÔNG chọn SFX loại `reaction` "
+        "(chỉ được chọn tối đa SFX loại `transition` siêu ngắn đầu cảnh, hoặc để null).\n"
         "   - `source_code` và `username` phải khớp với dữ liệu đầu vào.\n"
+        "6. CAPTION & HASHTAGS:\n"
+        "   - `caption`: 1–2 dòng ngắn gọn, tự nhiên, kết bằng 1 câu hỏi mở khơi gợi phe phái/ý kiến người xem để kéo bình luận.\n"
+        "   - `hashtags`: 3–5 hashtag tiếng Việt (không dấu hoặc có dấu) đúng ngách nội dung video, KHÔNG dùng hashtag rác như `#fyp`, `#xuhuong`, `#viral`.\n"
         f"{extra}\n"
         f"DỮ LIỆU ĐẦU VÀO:\n{payload_json}"
     )
@@ -439,7 +478,8 @@ def direct_script(req: DirectRequest, post_data: dict | None = None) -> dict:
         clean_disp = sanitizer.sanitize_display_text(sc.display_text)
         read_txt = sc.tts_text.strip() or tts.normalize_for_speech(clean_disp)
         role_cfg = voice_by_role.get(sc.voice_role)
-        voice_id = role_cfg.voice_id if role_cfg and role_cfg.voice_id else tts.DEFAULT_VOICE
+        default_voice = cfg.default_voice.strip() or tts.get_default_voice()
+        voice_id = role_cfg.voice_id if role_cfg and role_cfg.voice_id else default_voice
 
         src_img = first_image(src) if src else None
         img_path = None
@@ -479,7 +519,13 @@ def direct_script(req: DirectRequest, post_data: dict | None = None) -> dict:
                 m_full = media.probe(m_src)["duration"]
             except Exception:
                 m_full = 4.0
-            dur = sanitizer.clamp_meme_duration(sc.meme_duration or m_asset.default_duration, m_full)
+            dur = sanitizer.clamp_meme_duration(
+                sc.meme_duration or m_asset.default_duration,
+                m_full,
+                min_sec=1.2,
+                max_sec=2.2,
+                default_sec=1.8,
+            )
             trig: Literal["after_tts", "end", "start"] = "start" if sc.meme_trigger == "start" else "after_tts"
             memes.append(
                 MemeItem(
@@ -529,7 +575,11 @@ def direct_script(req: DirectRequest, post_data: dict | None = None) -> dict:
         music_items.append(MusicItem(path=chosen_bgm.file_path, start=0.0, end=None, volume=0.28))
 
     bg = _pick_random_background(est_duration)
-    narrator_voice = (voice_by_role.get("narrator").voice_id if voice_by_role.get("narrator") else "") or tts.DEFAULT_VOICE
+    narrator_voice = (
+        cfg.default_voice.strip()
+        or (voice_by_role.get("narrator").voice_id if voice_by_role.get("narrator") else "")
+        or tts.get_default_voice()
+    )
 
     project = Project(
         id=new_id() + new_id(),
@@ -548,6 +598,8 @@ def direct_script(req: DirectRequest, post_data: dict | None = None) -> dict:
         wait_for_memes=True,
         hide_card_during_meme=False,
         mute_meme_audio_during_tts=True,
+        caption=sanitizer.sanitize_display_text(plan.caption),
+        hashtags=_normalize_hashtags(plan.hashtags),
     )
 
     warnings = _collect_warnings(segments, total_words)
@@ -567,11 +619,11 @@ def direct_script(req: DirectRequest, post_data: dict | None = None) -> dict:
 
 def _collect_warnings(segments: list[Segment], total_words: int) -> list[dict]:
     warnings: list[dict] = []
-    if total_words < 110 or total_words > 160:
+    if total_words < 85 or total_words > 125:
         warnings.append({
             "type": "word_count",
             "seg_id": None,
-            "message": f"Tổng số từ hiện tại là {total_words} (khuyến nghị 110–160 từ).",
+            "message": f"Tổng số từ hiện tại là {total_words} (khuyến nghị 85–125 từ).",
         })
     for idx, seg in enumerate(segments, start=1):
         style: Literal["post", "comment"] = "post" if seg.kind == "post" else "comment"

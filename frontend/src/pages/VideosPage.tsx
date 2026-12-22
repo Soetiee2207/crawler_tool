@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Copy, Download, FolderOpen, Play, Trash2, Video } from "lucide-react";
 import { toast } from "sonner";
+import { CaptionHashtagsBox } from "@/components/shared/CaptionHashtagsBox";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Badge } from "@/components/ui/badge";
@@ -217,6 +218,10 @@ export function VideosPage() {
                 </div>
                 <div className="truncate font-mono" title={preview.path}>{preview.path}</div>
               </div>
+              <CaptionHashtagsBox
+                caption={preview.config?.caption}
+                hashtags={preview.config?.hashtags}
+              />
             </div>
           )}
         </DialogContent>

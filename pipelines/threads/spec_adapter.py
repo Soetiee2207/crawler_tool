@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from core import media, renderer, tts
 from core.spec import (
+    AntiDupConfig,
     Background,
     CardLayoutPreset,
     MemeItem,
@@ -38,7 +39,7 @@ class Project(BaseModel):
     sfx: list[SfxItem] = []
     music: list[MusicItem] = []
     background: Background
-    voice: str = tts.DEFAULT_VOICE
+    voice: str = Field(default_factory=lambda: tts.get_default_voice())
     precision: Literal["fp32", "int8"] = "fp32"
     speed: float = Field(1.1, ge=0.7, le=1.8)
     gap: float = Field(0.30, ge=0, le=5)
@@ -50,10 +51,13 @@ class Project(BaseModel):
     hide_card_during_meme: bool = False
     mute_meme_audio_during_tts: bool = True
     watermark: str | None = None
+    anti_dup: AntiDupConfig | None = None
     keep_posts: bool = False
     publish_at: str | None = None
     card_layout_preset: CardLayoutPreset = "center"
     overlays: list[OverlayItem] = []
+    caption: str = ""
+    hashtags: list[str] = Field(default_factory=list)
 
     @field_validator("publish_at")
     @classmethod
@@ -89,6 +93,7 @@ def project_to_spec(project: Project) -> RenderSpec:
         hide_card_during_meme=project.hide_card_during_meme,
         mute_meme_audio_during_tts=project.mute_meme_audio_during_tts,
         watermark=project.watermark,
+        anti_dup=project.anti_dup,
     )
 
 
@@ -104,7 +109,7 @@ def render(
     try:
         out = work / "out.mp4"
         spec = project_to_spec(project)
-        tl, bg_start, _ = renderer.render_spec(
+        tl, bg_start, bg_meta = renderer.render_spec(
             spec,
             work,
             out,
@@ -117,9 +122,12 @@ def render(
         thumb = out.with_suffix(".jpg")
         media.run(["ffmpeg", "-y", "-v", "error", "-ss", "1", "-i", str(out), "-frames:v", "1",
                    "-vf", "scale=360:-2", str(thumb)])
-        video_config = project.model_dump(include={"voice", "precision", "speed", "theme", "post_codes"}) | {
+        video_config = project.model_dump(
+            include={"voice", "precision", "speed", "theme", "post_codes", "caption", "hashtags"}
+        ) | {
             "background_file": project.background.path,
             "background_start": round(bg_start, 2),
+            "anti_dup": bg_meta.get("anti_dup"),
             "music_file": project.music[0].path if project.music else None,
             "segments": len(project.segments),
             "memes": len(project.memes),

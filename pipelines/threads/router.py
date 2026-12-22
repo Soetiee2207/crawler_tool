@@ -67,7 +67,7 @@ class ScriptRequest(BaseModel):
 
 class TtsRequest(BaseModel):
     text: str
-    voice: str = tts.DEFAULT_VOICE
+    voice: str | None = None
     precision: Literal["fp32", "int8"] = "fp32"
     normalize: bool = False
 
@@ -361,17 +361,7 @@ def create_router(
             raise HTTPException(500, str(e))
         return {"url": f"/preview/{out_path.name}?v={int(time.time())}", "duration": duration}
 
-    @router.post("/api/render")
-    def start_render(project: spec_adapter.Project):
-        if not project.segments:
-            raise HTTPException(400, "Timeline chưa có thẻ nào")
-        if code_stamp_fn() > started_stamp:
-            raise HTTPException(
-                409,
-                "Code đã được cập nhật nhưng server chưa khởi động lại, video xuất ra sẽ khác "
-                "bản đang chỉnh. Hãy tắt rồi chạy lại `threads-crawler web`, sau đó bấm Xuất video.",
-            )
-
+    def _submit_render_job(project: spec_adapter.Project):
         def run(progress):
             job_store = Store(data_dir)
             try:
@@ -384,7 +374,39 @@ def create_router(
 
         label = project.name.strip() or project.segments[0].display_text[:40]
         detail = [f"🎬 {len(project.segments)} thẻ, {len(project.memes)} meme"]
-        return jobs.submit("render", f"Video: {label}", run, detail)
+        prefetch_items = [
+            (seg.read_text.strip(), seg.voice or project.voice, project.precision)
+            for seg in project.segments
+            if seg.read_text.strip()
+        ]
+        retry_payload = {"project": project.model_dump(mode="json")}
+        return jobs.submit(
+            "threads_render",
+            f"Video: {label}",
+            run,
+            detail,
+            queue_name="render",
+            retry_payload=retry_payload,
+            prefetch_items=prefetch_items,
+        )
+
+    jobs.register_retry_handler(
+        "threads_render",
+        lambda payload: _submit_render_job(spec_adapter.Project.model_validate(payload["project"])),
+    )
+
+    @router.post("/api/render")
+    def start_render(project: spec_adapter.Project):
+        if not project.segments:
+            raise HTTPException(400, "Timeline chưa có thẻ nào")
+        if code_stamp_fn() > started_stamp:
+            raise HTTPException(
+                409,
+                "Code đã được cập nhật nhưng server chưa khởi động lại, video xuất ra sẽ khác "
+                "bản đang chỉnh. Hãy tắt rồi chạy lại `threads-crawler web`, sau đó bấm Xuất video.",
+            )
+        job = _submit_render_job(project)
+        return jobs.get(job.id)
 
     @router.get("/api/projects")
     def projects():

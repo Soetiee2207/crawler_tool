@@ -11,6 +11,7 @@ from typing import Callable
 from core import catalog, config as app_config, media, renderer, sanitizer, tts
 from core.spec import (
     Anchor,
+    AntiDupConfig,
     CardLayoutPreset,
     ClipSequenceBackground,
     MemeItem,
@@ -53,7 +54,12 @@ def build_render_spec(
     cfg = app_config.load_config()
     cat = catalog.load_catalog()
     voice_by_role = cat.voices
-    default_voice = voice or (voice_by_role.get("narrator").voice_id if voice_by_role.get("narrator") else "") or tts.DEFAULT_VOICE
+    default_voice = (
+        (voice or "").strip()
+        or cfg.default_voice.strip()
+        or (voice_by_role.get("narrator").voice_id if voice_by_role.get("narrator") else "")
+        or tts.get_default_voice()
+    )
 
     meme_by_id = {m.id: m for m in cat.memes}
     sfx_by_id = {s.id: s for s in cat.sfx}
@@ -173,6 +179,7 @@ def build_render_spec(
         hide_card_during_meme=False,
         mute_meme_audio_during_tts=True,
         watermark=cfg.watermark_text,
+        anti_dup=AntiDupConfig(enabled=cfg.anti_dup_enabled, allow_hflip=False),
     )
 
 
@@ -181,9 +188,16 @@ def preflight_affiliate(
     *,
     draft: AffiliateScriptDraft | None = None,
     card_layout_preset: CardLayoutPreset = "top_compact",
+    voice: str | None = None,
     base_dir: Path | None = None,
 ) -> dict:
-    spec = build_render_spec(product_id, draft=draft, card_layout_preset=card_layout_preset, base_dir=base_dir)
+    spec = build_render_spec(
+        product_id,
+        draft=draft,
+        card_layout_preset=card_layout_preset,
+        voice=voice,
+        base_dir=base_dir,
+    )
     return preflight_check(spec)
 
 
@@ -192,9 +206,16 @@ def preview_affiliate(
     *,
     draft: AffiliateScriptDraft | None = None,
     card_layout_preset: CardLayoutPreset = "top_compact",
+    voice: str | None = None,
     base_dir: Path | None = None,
 ) -> tuple[Path, float]:
-    spec = build_render_spec(product_id, draft=draft, card_layout_preset=card_layout_preset, base_dir=base_dir)
+    spec = build_render_spec(
+        product_id,
+        draft=draft,
+        card_layout_preset=card_layout_preset,
+        voice=voice,
+        base_dir=base_dir,
+    )
     out = renderer.PREVIEW_DIR / f"aff_{product_id}.mp4"
     return renderer.render_preview(spec, out_path=out)
 
@@ -204,11 +225,18 @@ def render_affiliate(
     *,
     draft: AffiliateScriptDraft | None = None,
     card_layout_preset: CardLayoutPreset = "top_compact",
+    voice: str | None = None,
     store: AffiliateStore | None = None,
     base_dir: Path | None = None,
     on_progress: Callable[[float, str], None] = lambda f, m: None,
 ) -> dict:
-    spec = build_render_spec(product_id, draft=draft, card_layout_preset=card_layout_preset, base_dir=base_dir)
+    spec = build_render_spec(
+        product_id,
+        draft=draft,
+        card_layout_preset=card_layout_preset,
+        voice=voice,
+        base_dir=base_dir,
+    )
     paths = get_product_paths(product_id, base_dir=base_dir)
     paths.ensure_dirs()
 

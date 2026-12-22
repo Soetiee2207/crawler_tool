@@ -16,7 +16,7 @@ import soundfile as sf
 from PIL import Image
 
 from . import NO_WINDOW, PROJECT_ROOT, cards, config as app_config, media, tts
-from .spec import ClipSequenceBackground, RenderSpec
+from .spec import AntiDupConfig, ClipSequenceBackground, RenderSpec
 from .timeline import (
     FPS,
     WATERMARK_Y,
@@ -61,12 +61,60 @@ def _video_codec_args(use_nvenc: bool, preview: bool = False) -> list[str]:
     return ["-c:v", "libx264", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p"]
 
 
+def _resolve_anti_dup(spec: RenderSpec, app_cfg: app_config.AppConfig) -> AntiDupConfig:
+    if spec.anti_dup is not None:
+        return spec.anti_dup
+    return AntiDupConfig(
+        enabled=app_cfg.anti_dup_enabled,
+        allow_hflip=app_cfg.anti_dup_hflip,
+    )
+
+
+def _build_anti_dup_filters(cfg: AntiDupConfig) -> tuple[str, dict]:
+    if not cfg.enabled:
+        return "", {"enabled": False}
+    rng = random.Random(cfg.seed)
+    parts: list[str] = []
+
+    z_lo, z_hi = min(cfg.zoom_min, cfg.zoom_max), max(cfg.zoom_min, cfg.zoom_max)
+    z = rng.uniform(z_lo, z_hi)
+    zw = max(W, (int(round(W * z)) // 2) * 2)
+    zh = max(H, (int(round(H * z)) // 2) * 2)
+    ox = rng.randint(0, max(0, zw - W))
+    oy = rng.randint(0, max(0, zh - H))
+    if zw > W or zh > H:
+        parts.append(f"scale={zw}:{zh}:flags=bicubic,crop={W}:{H}:{ox}:{oy}")
+
+    b = rng.uniform(-cfg.brightness_delta, cfg.brightness_delta)
+    c = 1.0 + rng.uniform(-cfg.contrast_delta, cfg.contrast_delta)
+    s = 1.0 + rng.uniform(-cfg.saturation_delta, cfg.saturation_delta)
+    parts.append(f"eq=brightness={b:.4f}:contrast={c:.4f}:saturation={s:.4f}")
+
+    flipped = bool(cfg.allow_hflip and rng.random() < 0.5)
+    if flipped:
+        parts.append("hflip")
+
+    meta = {
+        "enabled": True,
+        "zoom": round(z, 4),
+        "crop_offset": [ox, oy],
+        "brightness": round(b, 4),
+        "contrast": round(c, 4),
+        "saturation": round(s, 4),
+        "hflip": flipped,
+    }
+    return ",".join(parts), meta
+
+
 def _build_background_filters(
     spec: RenderSpec,
     total: float,
     fps: int,
     add_input: Callable[..., int],
+    anti_dup_cfg: AntiDupConfig | None = None,
 ) -> tuple[list[str], float, dict]:
+    ad_suffix, ad_meta = _build_anti_dup_filters(anti_dup_cfg) if anti_dup_cfg else ("", {"enabled": False})
+    ad_chain = f",{ad_suffix}" if ad_suffix else ""
     bg_spec = spec.background
     if isinstance(bg_spec, ClipSequenceBackground) or bg_spec.type == "clip_sequence":
         slice_specs: list[tuple[Path, float, float]] = []
@@ -101,8 +149,8 @@ def _build_background_filters(
                 f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps={fps}[bgc{k}]"
             )
             concat_inputs.append(f"[bgc{k}]")
-        clip_filters.append("".join(concat_inputs) + f"concat=n={len(slice_specs)}:v=1:a=0[v0]")
-        return clip_filters, 0.0, {"type": "clip_sequence", "clip_count": len(base_slices)}
+        clip_filters.append("".join(concat_inputs) + f"concat=n={len(slice_specs)}:v=1:a=0{ad_chain}[v0]")
+        return clip_filters, 0.0, {"type": "clip_sequence", "clip_count": len(base_slices), "anti_dup": ad_meta}
 
     bg = media.safe_material(bg_spec.path, "backgrounds")
     bg_dur = media.probe(bg)["duration"]
@@ -114,9 +162,9 @@ def _build_background_filters(
         bg_start = 0.0
         i_bg = add_input("-stream_loop", "-1", "-t", f"{total + 0.5:.2f}", "-i", str(bg))
     return (
-        [f"[{i_bg}:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps={fps}[v0]"],
+        [f"[{i_bg}:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps={fps}{ad_chain}[v0]"],
         bg_start,
-        {"type": "random_loop", "path": bg_spec.path, "start": round(bg_start, 2)},
+        {"type": "random_loop", "path": bg_spec.path, "start": round(bg_start, 2), "anti_dup": ad_meta},
     )
 
 
@@ -225,7 +273,8 @@ def render_spec(
         return len(inputs) - 1
 
     fps = 24 if preview else FPS
-    bg_filters, bg_start, bg_meta = _build_background_filters(spec, total, fps, add_input)
+    anti_dup_cfg = _resolve_anti_dup(spec, app_cfg)
+    bg_filters, bg_start, bg_meta = _build_background_filters(spec, total, fps, add_input, anti_dup_cfg=anti_dup_cfg)
     i_voice = add_input("-i", str(voice_path))
 
     filters = list(bg_filters)
@@ -399,7 +448,16 @@ def render_spec(
         base_cmd += args
     base_cmd += ["-filter_complex", ";".join(filters), "-map", f"[{cur}]", "-map", "[aout]", "-t", f"{total:.3f}", "-r", str(fps)]
     abr = "128k" if preview else "192k"
-    tail_args = ["-c:a", "aac", "-b:a", abr, "-ar", "48000", "-movflags", "+faststart", str(out)]
+    tail_args = [
+        "-map_metadata", "-1",
+        "-map_chapters", "-1",
+        "-fflags", "+bitexact",
+        "-flags:v", "+bitexact",
+        "-flags:a", "+bitexact",
+        "-c:a", "aac", "-b:a", abr, "-ar", "48000",
+        "-movflags", "+faststart",
+        str(out),
+    ]
 
     use_nvenc = app_cfg.encoder == "nvenc" or (app_cfg.encoder == "auto" and nvenc_available())
     cmd = base_cmd + _video_codec_args(use_nvenc, preview=preview) + tail_args

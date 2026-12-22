@@ -1,11 +1,12 @@
 import { AlertTriangle, Eye, Film, Loader2, Save, ShieldAlert, Sparkles } from "lucide-react";
+import { CaptionHashtagsBox } from "@/components/shared/CaptionHashtagsBox";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import type { AffiliateDraftSummary } from "@/types";
+import type { AffiliateDraftSummary, VoiceInfo } from "@/types";
 
 interface ScriptRenderStepProps {
   draftSummary: AffiliateDraftSummary | null;
@@ -15,6 +16,10 @@ interface ScriptRenderStepProps {
   savingDraft: boolean;
   preset: "top_compact" | "center" | "bottom_compact";
   onPresetChange: (p: "top_compact" | "center" | "bottom_compact") => void;
+  voices: VoiceInfo[];
+  voice: string;
+  defaultVoice: string;
+  onVoiceChange: (v: string) => void;
   approvedCount: number;
   priceToday: string;
   previewUrl: string | null;
@@ -35,6 +40,10 @@ export function ScriptRenderStep({
   savingDraft,
   preset,
   onPresetChange,
+  voices,
+  voice,
+  defaultVoice,
+  onVoiceChange,
   approvedCount,
   priceToday,
   previewUrl,
@@ -150,6 +159,17 @@ export function ScriptRenderStep({
                 </Button>
               </CardContent>
             </Card>
+
+            {(draftSummary.draft.caption || (draftSummary.draft.hashtags && draftSummary.draft.hashtags.length > 0)) && (
+              <CaptionHashtagsBox
+                caption={draftSummary.draft.caption}
+                hashtags={draftSummary.draft.hashtags}
+                editable
+                onChange={(caption, hashtags) =>
+                  onUpdateDraft({ ...draftSummary.draft, caption, hashtags })
+                }
+              />
+            )}
           </div>
 
           <div className="xl:col-span-4 space-y-3">
@@ -182,6 +202,22 @@ export function ScriptRenderStep({
                     <option value="top_compact">Trên gọn (top_compact)</option>
                     <option value="center">Giữa (center)</option>
                     <option value="bottom_compact">Dưới gọn (bottom_compact)</option>
+                  </NativeSelect>
+                </div>
+
+                <div>
+                  <label className="text-muted-foreground">Giọng đọc cho video này</label>
+                  <NativeSelect
+                    value={voice}
+                    onChange={(e) => onVoiceChange(e.target.value)}
+                    className="mt-1 h-8 text-xs"
+                  >
+                    <option value="">Mặc định ({defaultVoice || "tự động"})</option>
+                    {voices.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}
+                      </option>
+                    ))}
                   </NativeSelect>
                 </div>
 

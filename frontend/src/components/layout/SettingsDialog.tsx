@@ -9,16 +9,17 @@ import { NativeSelect } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
-import type { AppConfig, StorageStats } from "@/types";
+import type { AppConfig, StorageStats, VoiceInfo } from "@/types";
 
 interface SettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   config: AppConfig | null;
   onConfigSaved: (cfg: AppConfig) => void;
+  voices: VoiceInfo[];
 }
 
-export function SettingsDialog({ open, onOpenChange, config, onConfigSaved }: SettingsDialogProps) {
+export function SettingsDialog({ open, onOpenChange, config, onConfigSaved, voices }: SettingsDialogProps) {
   const [form, setForm] = useState<AppConfig | null>(config);
   const [stats, setStats] = useState<StorageStats | null>(null);
   const [cleaning, setCleaning] = useState(false);
@@ -107,12 +108,45 @@ export function SettingsDialog({ open, onOpenChange, config, onConfigSaved }: Se
                   </NativeSelect>
                 </div>
               </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium">Giọng đọc mặc định (VieNeu-TTS)</label>
+                <NativeSelect
+                  value={form.default_voice || ""}
+                  onChange={(e) => setForm({ ...form, default_voice: e.target.value })}
+                >
+                  <option value="">
+                    Tự động ({form.resolved_default_voice || voices[0]?.id || "giọng nổi bật đầu tiên"})
+                  </option>
+                  {voices.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </div>
               <div className="flex items-center justify-between rounded-lg border px-3 py-2">
                 <span className="text-xs font-medium">Auto Audio Ducking</span>
                 <Switch
                   checked={form.auto_ducking}
                   onCheckedChange={(v) => setForm({ ...form, auto_ducking: v })}
                 />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="flex items-center justify-between rounded-lg border px-3 py-2 gap-2">
+                  <span className="text-xs font-medium">Chống trùng lặp (Anti-dup)</span>
+                  <Switch
+                    checked={form.anti_dup_enabled ?? true}
+                    onCheckedChange={(v) => setForm({ ...form, anti_dup_enabled: v })}
+                  />
+                </div>
+                <div className="flex items-center justify-between rounded-lg border px-3 py-2 gap-2">
+                  <span className="text-xs font-medium">Lật ngang nền (hflip)</span>
+                  <Switch
+                    checked={form.anti_dup_hflip ?? false}
+                    disabled={!(form.anti_dup_enabled ?? true)}
+                    onCheckedChange={(v) => setForm({ ...form, anti_dup_hflip: v })}
+                  />
+                </div>
               </div>
             </div>
 

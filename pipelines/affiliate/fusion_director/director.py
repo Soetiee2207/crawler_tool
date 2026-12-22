@@ -33,6 +33,14 @@ class AffiliateAiPlan(BaseModel):
     bgm_mood: Literal["funny_upbeat", "drama_tension", "chill", "sad"] = "funny_upbeat"
     bgm_id: str | None = None
     cta_text: str = Field(description="Dòng banner CTA ngắn cuối video (có giá đã xác nhận)")
+    caption: str = Field(
+        default="",
+        description="Caption ngắn tự nhiên kiểu người dùng thật chia sẻ, có câu hỏi nhẹ hoặc nhắc xem giỏ hàng, KHÔNG vi phạm chính sách TikTok Shop",
+    )
+    hashtags: list[str] = Field(
+        default_factory=list,
+        description="3-5 hashtag đúng tên/ngành hàng sản phẩm, KHÔNG dùng #fyp #xuhuong #viral",
+    )
     scenes: list[AffiliateSceneDraft] = Field(min_length=3, max_length=7)
 
 
@@ -45,7 +53,29 @@ class AffiliateScriptDraft(BaseModel):
     bgm_mood: Literal["funny_upbeat", "drama_tension", "chill", "sad"] = "funny_upbeat"
     bgm_path: str | None = None
     cta_text: str = ""
+    caption: str = ""
+    hashtags: list[str] = Field(default_factory=list)
     scenes: list[AffiliateSceneDraft]
+
+
+def _normalize_hashtags(raw: list[str] | None) -> list[str]:
+    banned = {"#fyp", "#xuhuong", "#viral"}
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw or []:
+        tag = str(item).strip().replace(" ", "")
+        if not tag:
+            continue
+        if not tag.startswith("#"):
+            tag = f"#{tag}"
+        low = tag.lower()
+        if low in banned or low in seen:
+            continue
+        seen.add(low)
+        out.append(tag)
+        if len(out) >= 5:
+            break
+    return out
 
 
 def _build_fusion_prompt(
@@ -66,17 +96,27 @@ def _build_fusion_prompt(
         "Bạn là Biên kịch Video Ngắn Affiliate TikTok phong cách thật thà, Gen Z tự nhiên (không sến, không nổ).\n"
         "NHIỆM VỤ: Chỉ đọc JSON đầu vào bên dưới (TUYỆT ĐỐI KHÔNG gọi tool) và trả về JSON đúng schema.\n\n"
         "CẤU TRÚC & LUẬT BẮT BUỘC:\n"
-        "1. ĐỘ DÀI CHUẨN: Tổng số từ của `tts_text` trong toàn bộ scenes PHẢI từ **90 đến 125 từ tiếng Việt** (~30–42 giây).\n"
-        "2. NHỊP KỊCH BẢN (4–6 scenes):\n"
-        "   - Scene 1 (`beat: \"hook\"`): Câu mở đầu đánh thẳng insight/nỗi đau từ `threads_genz_notes` khiến người xem dừng tay.\n"
+        "1. ĐỘ DÀI TỐI ƯU (RETENTION): Tổng số từ của `tts_text` trong toàn bộ scenes PHẢI từ **75 đến 110 từ tiếng Việt** (~24–36 giây). "
+        "Câu ngắn, đọc gọn gàng; `display_text` tối đa **2–3 dòng** để không che B-roll sản phẩm.\n"
+        "2. HOOK 3 GIÂY ĐẦU (CHỐNG MÙI QUẢNG CÁO):\n"
+        "   - Scene 1 (`beat: \"hook\"`): Tối đa **12–16 từ**.\n"
+        "   - CẤM TUYỆT ĐỐI các câu mở đầu sến/mùi ads như: \"Hôm nay mình review...\", \"Giới thiệu với mọi người...\", "
+        "\"Bạn đang tìm kiếm...\", \"Sản phẩm này cực tốt...\".\n"
+        "   - BẮT BUỘC mở đầu bằng 1 trong 4 kiểu UGC tự nhiên: (1) Cảnh báo/Ngược số đông (\"Đừng mua X nếu chưa biết...\"), "
+        "(2) Nỗi đau thật từ `threads_genz_notes`, (3) So sánh giá trị/bất ngờ về giá, hoặc (4) Góc nhìn thực tế/bóc phốt nhẹ.\n"
+        "3. NHỊP KỊCH BẢN (4–6 scenes):\n"
+        "   - Scene 1 (`beat: \"hook\"`): Hook 3 giây đầu theo luật mục 2.\n"
         "   - Scene 2-3 (`beat: \"fact\"`): Thông số, trải nghiệm thật từ `tiktok_shop_facts` & `tiktok_shop_reviews`.\n"
-        "   - Scene 4 (`beat: \"con\"`): Bắt buộc nêu ít nhất 1 nhược điểm/hạn chế thật (giúp video đáng tin, tránh quảng cáo giả).\n"
-        "   - Scene cuối (`beat: \"cta\"`): Chốt giá hôm nay (`confirmed_price_today`) + kêu gọi tự nhiên.\n"
-        "3. ĐỒNG BỘ 1-1 & TUÂN THỦ CHÍNH SÁCH TIKTOK SHOP:\n"
-        "   - `display_text`: Tối đa 2–4 dòng, không Markdown ** __ #, không URL, không tên riêng cá nhân.\n"
+        "   - Scene 4 (`beat: \"con\"`): Bắt buộc nêu 1 nhược điểm thật kèm chốt nhanh \"ai nên mua / ai không nên mua\" để người xem thấy khách quan.\n"
+        "   - Scene cuối (`beat: \"cta\"`): Ngắn gọn, chốt giá hôm nay (`confirmed_price_today`), không thúc ép lộ liễu.\n"
+        "4. ĐỒNG BỘ 1-1 & TUÂN THỦ CHÍNH SÁCH TIKTOK SHOP:\n"
+        "   - `display_text`: Tối đa 2–3 dòng, không Markdown ** __ #, không URL, không tên riêng cá nhân.\n"
         "   - `tts_text`: Bám sát 100% nội dung `display_text`, chỉ phiên âm số/viết tắt (`149k` -> `một trăm bốn chín ca`, `ko` -> `không`).\n"
         "   - TUYỆT ĐỐI TRÁNH từ cấm: chữa khỏi, trị dứt điểm, cam kết 100%, tốt nhất/rẻ nhất thị trường, trắng bật tông sau 1 đêm.\n"
-        "4. ÂM THANH/MEME: Gắn tối đa 1–2 `meme_id` (`after_tts`) hoặc `sfx_id` ở điểm nhược điểm / hook.\n"
+        "5. ÂM THANH/MEME: Gắn tối đa 1–2 `meme_id` (`after_tts`) hoặc `sfx_id` ở điểm nhược điểm / hook.\n"
+        "6. CAPTION & HASHTAGS:\n"
+        "   - `caption`: Ngắn gọn, tự nhiên kiểu người dùng thật chia sẻ, có câu hỏi nhẹ hoặc nhắc xem giỏ hàng, KHÔNG vi phạm chính sách TikTok Shop.\n"
+        "   - `hashtags`: 3–5 hashtag đúng tên/ngành hàng sản phẩm, KHÔNG dùng hashtag rác như `#fyp`, `#xuhuong`, `#viral`.\n"
         f"{extra}\n"
         f"DỮ LIỆU ĐẦU VÀO:\n{json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}"
     )
@@ -130,6 +170,8 @@ def generate_fusion_draft(
         bgm_mood=plan.bgm_mood,
         bgm_path=chosen_bgm.file_path if chosen_bgm else None,
         cta_text=sanitizer.sanitize_display_text(plan.cta_text),
+        caption=sanitizer.sanitize_display_text(plan.caption),
+        hashtags=_normalize_hashtags(plan.hashtags),
         scenes=cleaned_scenes,
     )
     save_draft(draft, base_dir=base_dir)
@@ -157,10 +199,10 @@ def summarize_draft(draft: AffiliateScriptDraft) -> dict:
     total_words = sum(len(s.tts_text.split()) for s in draft.scenes)
     claims = [c.model_dump() for c in check_risky_claims(raw_scenes)]
     warnings: list[dict] = []
-    if total_words < 90 or total_words > 125:
+    if total_words < 75 or total_words > 110:
         warnings.append({
             "type": "word_count",
-            "message": f"Tổng số từ là {total_words} (mục tiêu Affiliate 90–125 từ / ~30–42s).",
+            "message": f"Tổng số từ là {total_words} (mục tiêu Affiliate 75–110 từ / ~24–36s).",
         })
     if not draft.confirmed_price_today.strip():
         warnings.append({

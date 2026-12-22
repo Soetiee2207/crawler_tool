@@ -120,6 +120,17 @@ export interface Background {
   start: number;
 }
 
+export interface AntiDupConfig {
+  enabled: boolean;
+  zoom_min?: number;
+  zoom_max?: number;
+  brightness_delta?: number;
+  contrast_delta?: number;
+  saturation_delta?: number;
+  allow_hflip: boolean;
+  seed?: number | null;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -143,6 +154,9 @@ export interface Project {
   hide_card_during_meme?: boolean;
   mute_meme_audio_during_tts?: boolean;
   watermark?: string | null;
+  anti_dup?: AntiDupConfig | null;
+  caption?: string;
+  hashtags?: string[];
   keep_posts?: boolean;
   publish_at?: string | null;
 }
@@ -196,6 +210,10 @@ export interface AppConfig {
   ai_timeout: number;
   default_theme: "light" | "dark";
   auto_ducking: boolean;
+  default_voice: string;
+  anti_dup_enabled: boolean;
+  anti_dup_hflip: boolean;
+  resolved_default_voice?: string;
   nvenc_available?: boolean;
 }
 
@@ -217,14 +235,16 @@ export interface StorageStats {
 export interface JobInfo {
   id: number;
   kind: string;
+  queue_name?: string;
   title: string;
-  status: "queued" | "running" | "done" | "error" | "cancelled";
+  status: "queued" | "running" | "done" | "failed" | "error" | "cancelled";
   progress: number;
   message: string;
   detail: string[];
   log?: [number, string][];
   result?: Record<string, unknown>;
   error?: string | null;
+  can_retry?: boolean;
 }
 
 export interface VideoRecord {
@@ -239,6 +259,11 @@ export interface VideoRecord {
   duration: number;
   publish_at?: string | null;
   created_at: string;
+  config?: {
+    caption?: string;
+    hashtags?: string[];
+    [key: string]: unknown;
+  };
 }
 
 export type BgmMood = "funny_upbeat" | "drama_tension" | "chill" | "sad";
@@ -292,6 +317,8 @@ export interface AiDirectResult {
     title: string;
     bgm_mood: BgmMood;
     bgm_id?: string | null;
+    caption?: string;
+    hashtags?: string[];
     scenes: unknown[];
   };
   project: Project;
@@ -398,6 +425,8 @@ export interface AffiliateDraftSummary {
     bgm_mood: BgmMood;
     bgm_path?: string | null;
     cta_text: string;
+    caption?: string;
+    hashtags?: string[];
     scenes: AffiliateSceneDraft[];
   };
   stats: {

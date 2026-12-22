@@ -119,7 +119,7 @@ export function InspectorPanel({
                 >
                   {voices.map((v) => (
                     <option key={v.id} value={v.id}>
-                      {v.id}
+                      {v.label}
                     </option>
                   ))}
                 </NativeSelect>
@@ -734,6 +734,38 @@ export function InspectorPanel({
               </div>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+              <div className="sm:col-span-8">
+                <label className="text-muted-foreground">Giọng đọc mặc định của video</label>
+                <NativeSelect
+                  value={project.voice}
+                  onChange={(e) => onUpdate({ ...project, voice: e.target.value })}
+                  className="h-8 text-xs mt-1"
+                >
+                  {voices.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </div>
+              <div className="sm:col-span-4">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="w-full h-8 text-xs"
+                  onClick={() =>
+                    onUpdate({
+                      ...project,
+                      segments: project.segments.map((s) => ({ ...s, voice: project.voice })),
+                    })
+                  }
+                >
+                  Áp dụng cho tất cả thẻ
+                </Button>
+              </div>
+            </div>
+
             <div className="grid gap-2 sm:grid-cols-2 pt-1">
               <label className="flex items-center justify-between rounded-md border px-3 py-2">
                 <span>Đợi meme xong mới qua thẻ sau</span>
@@ -761,6 +793,37 @@ export function InspectorPanel({
                 <Switch
                   checked={project.mute_meme_audio_during_tts ?? true}
                   onCheckedChange={(v) => onUpdate({ ...project, mute_meme_audio_during_tts: v })}
+                />
+              </label>
+              <label className="flex items-center justify-between rounded-md border px-3 py-2">
+                <span>Chống trùng lặp (Anti-dup)</span>
+                <Switch
+                  checked={project.anti_dup?.enabled ?? true}
+                  onCheckedChange={(v) =>
+                    onUpdate({
+                      ...project,
+                      anti_dup: {
+                        ...(project.anti_dup ?? { allow_hflip: false }),
+                        enabled: v,
+                      },
+                    })
+                  }
+                />
+              </label>
+              <label className="flex items-center justify-between rounded-md border px-3 py-2">
+                <span>Lật ngang video nền (hflip)</span>
+                <Switch
+                  checked={project.anti_dup?.allow_hflip ?? false}
+                  disabled={!(project.anti_dup?.enabled ?? true)}
+                  onCheckedChange={(v) =>
+                    onUpdate({
+                      ...project,
+                      anti_dup: {
+                        ...(project.anti_dup ?? { enabled: true }),
+                        allow_hflip: v,
+                      },
+                    })
+                  }
                 />
               </label>
             </div>

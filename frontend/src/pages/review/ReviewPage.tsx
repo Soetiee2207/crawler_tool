@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { FolderOpen, Loader2, Plus, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import type { PickerOption } from "@/components/shared/AssetCombobox";
+import { CaptionHashtagsBox } from "@/components/shared/CaptionHashtagsBox";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -453,6 +454,15 @@ export function ReviewPage({
             onOpenTimeline={onOpenTimeline}
             onRender={handleRender}
           />
+
+          {(project.caption || (project.hashtags && project.hashtags.length > 0)) && (
+            <CaptionHashtagsBox
+              caption={project.caption}
+              hashtags={project.hashtags}
+              editable
+              onChange={(caption, hashtags) => updateProject({ ...project, caption, hashtags })}
+            />
+          )}
 
           <div className="space-y-3">
             {project.segments.map((seg, idx) => (

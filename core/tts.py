@@ -3,20 +3,22 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 import threading
+from functools import lru_cache
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 import soundfile as sf
 
-from . import PROJECT_ROOT
+from . import PROJECT_ROOT, config
 
 log = logging.getLogger(__name__)
 
 CACHE_DIR = PROJECT_ROOT / ".cache" / "tts"
-DEFAULT_VOICE = "Hải Đăng"
 
 _models: dict[str, object] = {}
 _lock = threading.RLock()
@@ -77,10 +79,9 @@ def get_model(precision: str = "fp32"):
         return _models[precision]
 
 
-def list_voices() -> list[dict]:
-    """Preset voices from the file bundled with vieneu."""
-    import json
-
+@lru_cache(maxsize=1)
+def _load_voices_raw() -> tuple[dict, ...]:
+    """Read and cache preset voices from the file bundled with vieneu."""
     import vieneu
 
     data = json.loads((Path(vieneu.__file__).parent / "assets" / "voices_v3_turbo.json").read_text("utf-8"))
@@ -94,21 +95,70 @@ def list_voices() -> list[dict]:
         }
         for name, v in data["presets"].items()
     ]
-    return sorted(voices, key=lambda v: v["featured"])
+    return tuple(sorted(voices, key=lambda v: v["featured"]))
 
 
-def synthesize(text: str, voice: str = DEFAULT_VOICE, precision: str = "fp32") -> Path:
+def list_voices() -> list[dict]:
+    """Preset voices from the file bundled with vieneu."""
+    return [dict(v) for v in _load_voices_raw()]
+
+
+def available_voice_ids() -> set[str]:
+    """Return the set of valid voice IDs from the active TTS backend."""
+    try:
+        return {str(v["id"]) for v in _load_voices_raw()}
+    except Exception:
+        return set()
+
+
+def get_default_voice() -> str:
+    """Resolve the active default voice from config.json, else first featured voice."""
+    try:
+        voices = list_voices()
+    except Exception:
+        voices = []
+    valid_ids = {str(v["id"]) for v in voices}
+    configured = config.load_config().default_voice.strip()
+    if configured and (not valid_ids or configured in valid_ids):
+        return configured
+    if voices:
+        return str(voices[0]["id"])
+    return configured
+
+
+def synthesize(text: str, voice: str | None = None, precision: str = "fp32") -> Path:
     """Synthesize `text` to a cached WAV file and return its path."""
-    key = hashlib.sha1(f"{precision}|{voice}|{text}".encode()).hexdigest()[:20]
+    resolved_voice = (voice or "").strip() or get_default_voice()
+    key = hashlib.sha1(f"{precision}|{resolved_voice}|{text}".encode()).hexdigest()[:20]
     out = CACHE_DIR / f"{key}.wav"
     if out.exists():
         return out
     model = get_model(precision)
     with _lock:
-        audio = model.infer(text, voice=voice)
+        audio = model.infer(text, voice=resolved_voice)
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     sf.write(out, np.asarray(audio, dtype=np.float32), model.sample_rate)
     return out
+
+
+def prefetch_batch(
+    items: list[tuple[str, str | None, str]],
+    should_stop: Callable[[], bool] | None = None,
+) -> int:
+    """Best-effort TTS warm-up into cache; safe to call concurrently with rendering."""
+    done = 0
+    for text, voice, precision in items:
+        if should_stop is not None and should_stop():
+            break
+        clean = (text or "").strip()
+        if not clean:
+            continue
+        try:
+            synthesize(clean, voice, precision)
+            done += 1
+        except Exception as e:
+            log.warning("TTS prefetch bỏ qua lỗi (%s): %s", voice or "default", e)
+    return done
 
 
 def duration_of(wav: Path) -> float:

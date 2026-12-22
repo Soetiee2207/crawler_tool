@@ -12,6 +12,7 @@ import type {
   AffiliateProduct,
   AffiliateProductDetail,
   AffiliateVaultItem,
+  VoiceInfo,
 } from "@/types";
 import { IngestStep } from "./IngestStep";
 import { ProductSidebar } from "./ProductSidebar";
@@ -19,6 +20,8 @@ import { ScriptRenderStep } from "./ScriptRenderStep";
 import { formatTrimInput, VaultStep } from "./VaultStep";
 
 interface AffiliatePageProps {
+  voices: VoiceInfo[];
+  defaultVoice: string;
   onRenderStarted: () => void;
 }
 
@@ -33,7 +36,7 @@ function parseTrimInput(raw: string): [number, number][] {
   return ranges;
 }
 
-export function AffiliatePage({ onRenderStarted }: AffiliatePageProps) {
+export function AffiliatePage({ voices, defaultVoice, onRenderStarted }: AffiliatePageProps) {
   const [products, setProducts] = useState<AffiliateProduct[]>([]);
   const [selectedPid, setSelectedPid] = useState("");
   const [detail, setDetail] = useState<AffiliateProductDetail | null>(null);
@@ -55,6 +58,7 @@ export function AffiliatePage({ onRenderStarted }: AffiliatePageProps) {
   const [directing, setDirecting] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [preset, setPreset] = useState<"top_compact" | "center" | "bottom_compact">("top_compact");
+  const [selectedVoice, setSelectedVoice] = useState("");
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [rendering, setRendering] = useState(false);
@@ -244,7 +248,7 @@ export function AffiliatePage({ onRenderStarted }: AffiliatePageProps) {
     setPreviewing(true);
     try {
       await api.affSaveDraft(selectedPid, { ...detail.draft.draft, confirmed_price_today: priceToday });
-      const res = await api.affPreview(selectedPid, preset);
+      const res = await api.affPreview(selectedPid, preset, selectedVoice || undefined);
       setPreviewUrl(res.url);
       toast.success(`Preview xong (${res.duration}s)`);
     } catch (e) {
@@ -259,7 +263,7 @@ export function AffiliatePage({ onRenderStarted }: AffiliatePageProps) {
     setRendering(true);
     try {
       await api.affSaveDraft(selectedPid, { ...detail.draft.draft, confirmed_price_today: priceToday });
-      await api.affRender(selectedPid, preset);
+      await api.affRender(selectedPid, preset, selectedVoice || undefined);
       onRenderStarted();
       toast.success("Đã đưa video Affiliate vào hàng đợi Render");
     } catch (e) {
@@ -366,6 +370,10 @@ export function AffiliatePage({ onRenderStarted }: AffiliatePageProps) {
                 savingDraft={savingDraft}
                 preset={preset}
                 onPresetChange={setPreset}
+                voices={voices}
+                voice={selectedVoice}
+                defaultVoice={defaultVoice}
+                onVoiceChange={setSelectedVoice}
                 approvedCount={approvedCount}
                 priceToday={priceToday}
                 previewUrl={previewUrl}
