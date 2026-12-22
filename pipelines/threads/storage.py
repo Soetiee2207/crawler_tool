@@ -329,9 +329,27 @@ class Store:
             self.delete_post(code)
         return len(codes)
 
+    def delete_posts(self, codes: list[str]) -> int:
+        unique = [c for c in dict.fromkeys(codes) if c]
+        for c in unique:
+            self.delete_post(c)
+        return len(unique)
+
     def set_starred(self, code: str, starred: bool) -> None:
         self.db.execute("UPDATE posts SET starred = ? WHERE code = ? AND parent_code IS NULL", (int(starred), code))
         self.db.commit()
+
+    def bulk_set_starred(self, codes: list[str], starred: bool) -> int:
+        unique = [c for c in dict.fromkeys(codes) if c]
+        if not unique:
+            return 0
+        placeholders = ",".join("?" for _ in unique)
+        self.db.execute(
+            f"UPDATE posts SET starred = ? WHERE parent_code IS NULL AND code IN ({placeholders})",
+            [int(starred), *unique],
+        )
+        self.db.commit()
+        return len(unique)
 
     def count_starred(self) -> int:
         return self.db.execute("SELECT COUNT(*) FROM posts WHERE starred = 1 AND parent_code IS NULL").fetchone()[0]
@@ -471,6 +489,7 @@ class Store:
                 "preview": next((s.get("display_text") for s in segs if s.get("display_text")), ""),
                 "usernames": list(dict.fromkeys(s.get("username") for s in segs if s.get("kind") == "post")),
                 "posts": len(d.get("post_codes") or []),
+                "post_codes": d.get("post_codes") or [],
                 "segments": len(segs),
                 "memes": len(d.get("memes") or []),
                 "sfx": len(d.get("sfx") or []),

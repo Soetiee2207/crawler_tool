@@ -115,6 +115,15 @@ class JobManager:
             job.note("Đang dừng... (dừng sau bước hiện tại)")
         return True
 
+    def clear_finished(self) -> int:
+        done_ids = [
+            jid for jid, job in self.jobs.items()
+            if job.status in ("done", "error", "cancelled")
+        ]
+        for jid in done_ids:
+            self.jobs.pop(jid, None)
+        return len(done_ids)
+
     def list(self) -> list[dict]:
         return [asdict(j) for j in sorted(self.jobs.values(), key=lambda j: -j.id)][:30]
 

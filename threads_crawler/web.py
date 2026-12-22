@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from core import PROJECT_ROOT, catalog, cleanup, config, media, renderer, tts
@@ -21,7 +21,6 @@ from pipelines.threads.router import create_router as create_threads_router
 from pipelines.threads.storage import Store
 
 log = logging.getLogger(__name__)
-STATIC_DIR = Path(__file__).parent / "static"
 FRONTEND_DIST_DIR = PROJECT_ROOT / "frontend" / "dist"
 PACKAGE_DIR = Path(__file__).parent
 UPLOAD_CATEGORY = "video_của_tôi"
@@ -46,7 +45,7 @@ def code_stamp() -> float:
     return max(stamps) if stamps else 0.0
 
 
-def create_app(data_dir: Path | None = None, profile: Path = DEFAULT_PROFILE_DIR) -> FastAPI:
+def create_app(data_dir: Path | None = None, profile: Path = DEFAULT_PROFILE_DIR, warm_cache: bool = True) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if os.name == "nt":
@@ -88,13 +87,19 @@ def create_app(data_dir: Path | None = None, profile: Path = DEFAULT_PROFILE_DIR
         return items
 
     @app.post("/api/materials/upload")
-    async def upload_clip(request: Request, name: str):
-        folder, exts = media.KINDS["memes"]
+    async def upload_clip(request: Request, name: str, kind: str = "memes", category: str = ""):
+        if kind not in media.KINDS:
+            raise HTTPException(400, f"Loại tài nguyên không hợp lệ: {kind}")
+        folder, exts = media.KINDS[kind]
         src = Path(name).name
         suffix = Path(src).suffix.lower()
         if suffix not in exts:
-            raise HTTPException(400, "Chỉ nhận video .mp4, .mov, .webm hoặc .gif")
-        dest_dir = media.MATERIALS_DIR / folder / UPLOAD_CATEGORY
+            allowed = ", ".join(sorted(exts))
+            raise HTTPException(400, f"Chỉ nhận định dạng: {allowed}")
+        clean_cat = Path(category).name.strip() if category.strip() else ""
+        if not clean_cat and kind == "memes":
+            clean_cat = UPLOAD_CATEGORY
+        dest_dir = media.MATERIALS_DIR / folder / clean_cat if clean_cat else media.MATERIALS_DIR / folder
         dest_dir.mkdir(parents=True, exist_ok=True)
         dest = dest_dir / src
         n = 1
@@ -107,7 +112,7 @@ def create_app(data_dir: Path | None = None, profile: Path = DEFAULT_PROFILE_DIR
                 async for chunk in request.stream():
                     size += len(chunk)
                     if size > MAX_UPLOAD_BYTES:
-                        raise HTTPException(413, "Video quá lớn (tối đa 1GB)")
+                        raise HTTPException(413, "File quá lớn (tối đa 1GB)")
                     f.write(chunk)
             await asyncio.to_thread(media.probe, dest)
         except HTTPException:
@@ -115,8 +120,23 @@ def create_app(data_dir: Path | None = None, profile: Path = DEFAULT_PROFILE_DIR
             raise
         except RuntimeError:
             dest.unlink(missing_ok=True)
-            raise HTTPException(400, "Không đọc được file video")
-        return {"path": dest.relative_to(media.MATERIALS_DIR / folder).as_posix()}
+            raise HTTPException(400, "Không đọc được file media")
+        if kind != "backgrounds":
+            await asyncio.to_thread(catalog.scan_and_merge_catalog)
+        return {"path": dest.relative_to(media.MATERIALS_DIR / folder).as_posix(), "kind": kind}
+
+    @app.delete("/api/materials/{kind}/{path:path}")
+    def delete_material(kind: str, path: str):
+        if kind not in media.KINDS:
+            raise HTTPException(400, f"Loại tài nguyên không hợp lệ: {kind}")
+        try:
+            src = media.safe_material(path, kind)
+        except (FileNotFoundError, KeyError, ValueError):
+            raise HTTPException(404, "Không tìm thấy file tài nguyên")
+        src.unlink(missing_ok=True)
+        if kind != "backgrounds":
+            catalog.scan_and_merge_catalog()
+        return {"ok": True, "path": path}
 
     @app.get("/api/materials/thumb/{kind}/{path:path}")
     def material_thumb(kind: str, path: str):
@@ -204,6 +224,10 @@ def create_app(data_dir: Path | None = None, profile: Path = DEFAULT_PROFILE_DIR
     def list_jobs():
         return jobs.list()
 
+    @app.delete("/api/jobs/finished")
+    def clear_finished_jobs():
+        return {"ok": True, "removed": jobs.clear_finished()}
+
     @app.post("/api/jobs/{job_id}/cancel")
     def cancel_job(job_id: int):
         if not jobs.cancel(job_id):
@@ -239,15 +263,28 @@ def create_app(data_dir: Path | None = None, profile: Path = DEFAULT_PROFILE_DIR
             except (RuntimeError, FileNotFoundError) as e:
                 log.warning("Không chuẩn hóa được nhạc %s: %s", m["path"], e)
 
-    threading.Thread(target=warm_music, name="warm-music", daemon=True).start()
+    if warm_cache:
+        threading.Thread(target=warm_music, name="warm-music", daemon=True).start()
 
     tts.CACHE_DIR.mkdir(parents=True, exist_ok=True)
     renderer.PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
     app.mount("/tts", StaticFiles(directory=tts.CACHE_DIR), name="tts")
     app.mount("/preview", StaticFiles(directory=renderer.PREVIEW_DIR), name="preview")
     app.mount("/files", StaticFiles(directory=resolved_data), name="files")
-    ui_dir = FRONTEND_DIST_DIR if (FRONTEND_DIST_DIR / "index.html").exists() else STATIC_DIR
-    app.mount("/", NoCacheStaticFiles(directory=ui_dir, html=True), name="static")
+    if (FRONTEND_DIST_DIR / "index.html").exists():
+        app.mount("/", NoCacheStaticFiles(directory=FRONTEND_DIST_DIR, html=True), name="static")
+    else:
+        @app.get("/{full_path:path}")
+        def _missing_frontend(full_path: str):
+            return HTMLResponse(
+                "<!doctype html><meta charset='utf-8'><title>Threads Studio</title>"
+                "<div style='font-family:system-ui;max-width:520px;margin:80px auto;line-height:1.6'>"
+                "<h2>Chưa build giao diện Frontend</h2>"
+                "<p>Hãy chạy lệnh sau trong thư mục dự án rồi tải lại trang:</p>"
+                "<pre style='background:#f4f4f5;padding:12px;border-radius:8px'>cd frontend &amp;&amp; npm run build</pre>"
+                "</div>",
+                status_code=503,
+            )
     return app
 
 

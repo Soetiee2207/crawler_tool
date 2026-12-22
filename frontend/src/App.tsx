@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Toaster, toast } from "sonner";
-import { Topbar, type AppTab } from "@/components/layout/Topbar";
+import { Topbar, type AppTab, type WorkspaceMode } from "@/components/layout/Topbar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import { AssetsCatalogPage } from "@/pages/AssetsCatalogPage";
 import { AffiliatePage } from "@/pages/affiliate/AffiliatePage";
 import { CrawlPage } from "@/pages/CrawlPage";
-import { EditorPage } from "@/pages/EditorPage";
+import { EditorPage } from "@/pages/editor/EditorPage";
 import { LibraryPage } from "@/pages/LibraryPage";
-import { ReviewPage } from "@/pages/ReviewPage";
+import { ReviewPage } from "@/pages/review/ReviewPage";
 import { VideosPage } from "@/pages/VideosPage";
 import type {
   AppConfig,
@@ -21,6 +21,10 @@ import type {
 } from "@/types";
 
 export default function App() {
+  const [mode, setMode] = useState<WorkspaceMode>(() => {
+    const saved = localStorage.getItem("uiMode") as WorkspaceMode | null;
+    return saved === "affiliate" ? "affiliate" : "threads";
+  });
   const [tab, setTab] = useState<AppTab>(() => {
     const saved = localStorage.getItem("uiTab") as AppTab | null;
     return saved || "library";
@@ -40,31 +44,14 @@ export default function App() {
   }, [dark]);
 
   useEffect(() => {
+    localStorage.setItem("uiMode", mode);
+  }, [mode]);
+
+  useEffect(() => {
     localStorage.setItem("uiTab", tab);
   }, [tab]);
 
-  const prevDoneAssetsRef = useRef<Set<number>>(new Set());
-
-  const refreshJobs = useCallback(async () => {
-    try {
-      const list = await api.getJobs();
-      setJobs(list);
-      const finishedAssets = list.filter((j) => j.kind === "assets" && j.status === "done");
-      let hasNew = false;
-      for (const j of finishedAssets) {
-        if (!prevDoneAssetsRef.current.has(j.id)) {
-          prevDoneAssetsRef.current.add(j.id);
-          hasNew = true;
-        }
-      }
-      if (hasNew) {
-        api.getCatalog().then(setCatalog).catch(() => {});
-        api.getMaterials().then(setMaterials).catch(() => {});
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
+  const prevJobStatusRef = useRef<Map<number, string>>(new Map());
 
   const refreshProjects = useCallback(async () => {
     try {
@@ -73,6 +60,65 @@ export default function App() {
       // ignore
     }
   }, []);
+
+  const refreshMaterialsAndCatalog = useCallback(async () => {
+    try {
+      const [cat, mats] = await Promise.all([api.getCatalog(), api.getMaterials()]);
+      setCatalog(cat);
+      setMaterials(mats);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const refreshJobs = useCallback(async () => {
+    try {
+      const list = await api.getJobs();
+      setJobs(list);
+      for (const j of list) {
+        const prev = prevJobStatusRef.current.get(j.id);
+        prevJobStatusRef.current.set(j.id, j.status);
+        if (prev && (prev === "running" || prev === "queued")) {
+          if (j.status === "done") {
+            if (j.kind === "crawl") {
+              toast.success(`Hoàn tất: ${j.title}`, {
+                action: {
+                  label: "Mở Kho bài",
+                  onClick: () => {
+                    setMode("threads");
+                    setTab("library");
+                  },
+                },
+              });
+            } else if (j.kind === "render") {
+              refreshProjects();
+              toast.success(`Xuất video xong: ${j.title}`, {
+                action: {
+                  label: "Xem Video",
+                  onClick: () => {
+                    setMode("threads");
+                    setTab("videos");
+                  },
+                },
+              });
+            } else if (j.kind === "assets") {
+              refreshMaterialsAndCatalog();
+              toast.success(`Crawl tài nguyên xong: ${j.title}`, {
+                action: {
+                  label: "Mở Tài nguyên",
+                  onClick: () => setTab("catalog"),
+                },
+              });
+            }
+          } else if (j.status === "error") {
+            toast.error(`Lỗi: ${j.title} — ${j.error || "Xem chi tiết ở Tác vụ"}`);
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, [refreshMaterialsAndCatalog, refreshProjects]);
 
   useEffect(() => {
     Promise.all([
@@ -86,10 +132,13 @@ export default function App() {
 
     const savedProjId = localStorage.getItem("activeProjectId");
     if (savedProjId) {
-      api.getProject(savedProjId).then((p) => {
-        p.id = savedProjId;
-        setProject(p);
-      }).catch(() => localStorage.removeItem("activeProjectId"));
+      api
+        .getProject(savedProjId)
+        .then((p) => {
+          p.id = savedProjId;
+          setProject(p);
+        })
+        .catch(() => localStorage.removeItem("activeProjectId"));
     }
   }, [refreshJobs, refreshProjects]);
 
@@ -104,10 +153,17 @@ export default function App() {
     return () => clearInterval(timer);
   }, [jobs, refreshJobs]);
 
-  async function handleManualCreate(codes: string[]) {
-    if (!codes.length || !materials) return;
+  function handleModeChange(nextMode: WorkspaceMode) {
+    setMode(nextMode);
+    if (nextMode === "affiliate" && tab !== "catalog") setTab("affiliate");
+    if (nextMode === "threads" && tab === "affiliate") setTab("library");
+  }
+
+  async function handleManualCreate(items: { code: string; reply_codes: string[] }[]) {
+    if (!items.length || !materials) return;
+    const codes = items.map((i) => i.code);
     try {
-      const segs = await api.buildScript(codes.map((c) => ({ code: c, reply_codes: [] })), 5, true);
+      const segs = await api.buildScript(items, 5, true);
       const bg = materials.backgrounds[Math.floor(Math.random() * materials.backgrounds.length)];
       const bgStart = bg ? Math.round(Math.random() * Math.max(0, bg.duration - 60) * 10) / 10 : 0;
       const music = materials.music[0];
@@ -124,7 +180,7 @@ export default function App() {
         voice: catalog?.voices.narrator?.voice_id || "Hải Đăng",
         precision: "fp32",
         speed: 1.1,
-        gap: 0.30,
+        gap: 0.3,
         silent: 2.5,
         theme: config?.default_theme || "light",
         auto_ducking: config?.auto_ducking ?? true,
@@ -136,6 +192,7 @@ export default function App() {
       await api.saveProject(draft.id, draft);
       setProject(draft);
       refreshProjects();
+      setMode("threads");
       setTab("editor");
     } catch (e) {
       toast.error((e as Error).message);
@@ -146,8 +203,11 @@ export default function App() {
     <TooltipProvider delayDuration={200}>
       <div className="min-h-screen bg-background text-foreground">
         <Topbar
+          mode={mode}
+          onModeChange={handleModeChange}
           activeTab={tab}
           onTabChange={setTab}
+          hasActiveProject={!!project}
           jobs={jobs}
           onRefreshJobs={refreshJobs}
           config={config}
@@ -160,10 +220,21 @@ export default function App() {
           {tab === "crawl" && <CrawlPage onCrawlStarted={refreshJobs} />}
           {tab === "library" && (
             <LibraryPage
+              projectsList={projectsList}
               onAiCreated={(p) => {
                 setProject(p);
                 refreshProjects();
                 setTab("review");
+              }}
+              onOpenDraft={async (id) => {
+                try {
+                  const p = await api.getProject(id);
+                  p.id = id;
+                  setProject(p);
+                  setTab("review");
+                } catch (e) {
+                  toast.error((e as Error).message);
+                }
               }}
               onManualCreate={handleManualCreate}
             />
@@ -179,9 +250,7 @@ export default function App() {
               voices={voices}
               onOpenTimeline={() => setTab("editor")}
               onGotoLibrary={() => setTab("library")}
-              onRenderStarted={() => {
-                refreshJobs();
-              }}
+              onRenderStarted={() => refreshJobs()}
             />
           )}
           {tab === "editor" && (
@@ -199,7 +268,9 @@ export default function App() {
           {tab === "catalog" && (
             <AssetsCatalogPage
               catalog={catalog}
+              materials={materials}
               onCatalogUpdated={setCatalog}
+              onRefreshAssets={refreshMaterialsAndCatalog}
               voices={voices}
               onCrawlStarted={refreshJobs}
             />

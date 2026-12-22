@@ -1,3 +1,3 @@
-"""Compatibility package shim re-exporting core & Threads pipeline."""
+"""Threads Studio host shell & CLI entrypoint."""
 
-from core import NO_WINDOW, PROJECT_ROOT  # noqa: F401
+__version__ = "0.2.0"

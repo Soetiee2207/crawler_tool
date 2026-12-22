@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
+import threading
 from functools import lru_cache
 from pathlib import Path
 
@@ -71,16 +73,36 @@ def safe_material(rel: str, kind: str) -> Path:
 
 
 MUSIC_NORM_FILTER = "dynaudnorm=f=250:g=15:p=0.9,loudnorm=I=-14:TP=-1.5:LRA=7"
+_NORM_LOCKS: dict[str, threading.Lock] = {}
+_NORM_LOCKS_GUARD = threading.Lock()
+
+
+def _path_lock(key: str) -> threading.Lock:
+    with _NORM_LOCKS_GUARD:
+        lock = _NORM_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _NORM_LOCKS[key] = lock
+        return lock
 
 
 def normalized_music(src: Path) -> Path:
     out = _thumb_path(src, "music-norm-v1", "m4a")
-    if not out.exists():
-        tmp = out.with_suffix(".tmp.m4a")
+    if out.exists():
+        return out
+    lock = _path_lock(str(out))
+    with lock:
+        if out.exists():
+            return out
+        tmp = out.with_name(f"{out.stem}.{os.getpid()}.{threading.get_ident()}.tmp.m4a")
         out.parent.mkdir(parents=True, exist_ok=True)
-        run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vn", "-af", MUSIC_NORM_FILTER,
-             "-c:a", "aac", "-b:a", "192k", "-ar", "48000", str(tmp)])
-        tmp.replace(out)
+        try:
+            run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vn", "-af", MUSIC_NORM_FILTER,
+                 "-c:a", "aac", "-b:a", "192k", "-ar", "48000", str(tmp)])
+            tmp.replace(out)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
     return out
 
 

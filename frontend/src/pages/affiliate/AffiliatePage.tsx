@@ -1,48 +1,28 @@
 import { useCallback, useEffect, useState } from "react";
-import {
-  AlertTriangle,
-  Check,
-  Copy,
-  Download,
-  Eye,
-  Film,
-  Loader2,
-  MessageSquare,
-  Plus,
-  Save,
-  ShieldAlert,
-  Sparkles,
-  Upload,
-  X,
-} from "lucide-react";
+import { AlertCircle, Check, CheckCircle2, Package } from "lucide-react";
 import { toast } from "sonner";
-import { Badge } from "@/components/ui/badge";
+import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/select";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import type {
   AffiliateDraftSummary,
   AffiliateProduct,
   AffiliateProductDetail,
   AffiliateVaultItem,
 } from "@/types";
+import { IngestStep } from "./IngestStep";
+import { ProductSidebar } from "./ProductSidebar";
+import { ScriptRenderStep } from "./ScriptRenderStep";
+import { formatTrimInput, VaultStep } from "./VaultStep";
 
 interface AffiliatePageProps {
   onRenderStarted: () => void;
 }
 
-const STATUS_BADGE: Record<AffiliateVaultItem["status"], { label: string; variant: "secondary" | "outline" | "default" | "destructive" | "warning" }> = {
-  pending: { label: "Chờ xin phép", variant: "warning" },
-  contacted: { label: "Đã nhắn DM", variant: "secondary" },
-  approved: { label: "Đã duyệt B-roll", variant: "default" },
-  rejected: { label: "Từ chối", variant: "destructive" },
-  self_shot: { label: "Tự quay", variant: "default" },
-};
+type StepKey = "ingest" | "vault" | "fusion";
 
 function parseTrimInput(raw: string): [number, number][] {
   const ranges: [number, number][] = [];
@@ -53,26 +33,17 @@ function parseTrimInput(raw: string): [number, number][] {
   return ranges;
 }
 
-function formatTrimInput(ranges: [number, number][]): string {
-  return ranges.map(([a, b]) => `${a}-${b}`).join(", ");
-}
-
 export function AffiliatePage({ onRenderStarted }: AffiliatePageProps) {
   const [products, setProducts] = useState<AffiliateProduct[]>([]);
   const [selectedPid, setSelectedPid] = useState("");
   const [detail, setDetail] = useState<AffiliateProductDetail | null>(null);
-  const [newPid, setNewPid] = useState("");
-  const [newName, setNewName] = useState("");
-  const [newPrice, setNewPrice] = useState("");
+  const [step, setStep] = useState<StepKey>("ingest");
 
-  // Source inputs
   const [threadsRaw, setThreadsRaw] = useState("");
   const [shopRaw, setShopRaw] = useState("");
   const [reviewsRaw, setReviewsRaw] = useState("");
   const [priceToday, setPriceToday] = useState("");
 
-  // Vault state
-  const [refUrl, setRefUrl] = useState("");
   const [downloading, setDownloading] = useState(false);
   const [uploadingSelf, setUploadingSelf] = useState(false);
   const [approveTarget, setApproveTarget] = useState<AffiliateVaultItem | null>(null);
@@ -80,7 +51,6 @@ export function AffiliatePage({ onRenderStarted }: AffiliatePageProps) {
   const [approveTrim, setApproveTrim] = useState("0.5-3.5");
   const [approveProof, setApproveProof] = useState<File | null>(null);
 
-  // Director & Render state
   const [extraNote, setExtraNote] = useState("");
   const [directing, setDirecting] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
@@ -125,23 +95,27 @@ export function AffiliatePage({ onRenderStarted }: AffiliatePageProps) {
     if (selectedPid) loadDetail(selectedPid);
   }, [selectedPid, loadDetail]);
 
-  async function handleCreateProduct() {
-    if (!newPid.trim() || !newName.trim()) {
-      toast.error("Nhập mã sản phẩm và tên sản phẩm");
-      return;
-    }
+  async function handleCreateProduct(body: { product_id: string; name: string; confirmed_price_today: string }) {
     try {
-      const p = await api.affCreateProduct({
-        product_id: newPid.trim(),
-        name: newName.trim(),
-        confirmed_price_today: newPrice.trim(),
-      });
-      setNewPid("");
-      setNewName("");
-      setNewPrice("");
+      const p = await api.affCreateProduct(body);
       await loadProducts();
       setSelectedPid(p.product_id);
+      setStep("ingest");
       toast.success(`Đã tạo sản phẩm ${p.product_id}`);
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  }
+
+  async function handleDeleteProduct(pid: string) {
+    try {
+      await api.affDeleteProduct(pid);
+      toast.success(`Đã xóa ${pid}`);
+      if (selectedPid === pid) {
+        setSelectedPid("");
+        setDetail(null);
+      }
+      await loadProducts();
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -159,7 +133,7 @@ export function AffiliatePage({ onRenderStarted }: AffiliatePageProps) {
       });
       await api.affSetPrice(selectedPid, priceToday);
       await loadDetail(selectedPid);
-      toast.success("Đã lưu nguồn dữ liệu (đã lọc PII) & Giá hôm nay");
+      toast.success("Đã lưu nguồn dữ liệu & Giá hôm nay");
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -169,18 +143,17 @@ export function AffiliatePage({ onRenderStarted }: AffiliatePageProps) {
     try {
       const { snippet } = await api.affGetBookmarklet();
       await navigator.clipboard.writeText(snippet);
-      toast.success("Đã copy Bookmarklet (kéo thả vào thanh Bookmark để lấy dữ liệu nhanh)");
+      toast.success("Đã copy Bookmarklet");
     } catch (e) {
       toast.error((e as Error).message);
     }
   }
 
-  async function handleVaultDownload() {
-    if (!selectedPid || !refUrl.trim()) return;
+  async function handleVaultDownload(url: string) {
+    if (!selectedPid) return;
     setDownloading(true);
     try {
-      await api.affVaultDownload(selectedPid, refUrl.trim());
-      setRefUrl("");
+      await api.affVaultDownload(selectedPid, url);
       await loadDetail(selectedPid);
       toast.success("Đã tải về kho tham khảo (Chờ xin phép)");
     } catch (e) {
@@ -196,6 +169,7 @@ export function AffiliatePage({ onRenderStarted }: AffiliatePageProps) {
     try {
       await api.affVaultSelfShot(selectedPid, file, file.name);
       await loadDetail(selectedPid);
+      await loadProducts();
       toast.success("Đã thêm clip tự quay vào approved_broll/");
     } catch (e) {
       toast.error((e as Error).message);
@@ -217,14 +191,20 @@ export function AffiliatePage({ onRenderStarted }: AffiliatePageProps) {
 
   async function handleConfirmApprove() {
     if (!selectedPid || !approveTarget) return;
-    const ranges = parseTrimInput(approveTrim);
     try {
-      await api.affVaultApprove(selectedPid, approveTarget.video_id, approveNote, ranges, approveProof);
+      await api.affVaultApprove(
+        selectedPid,
+        approveTarget.video_id,
+        approveNote,
+        parseTrimInput(approveTrim),
+        approveProof
+      );
       setApproveTarget(null);
       setApproveNote("");
       setApproveProof(null);
       await loadDetail(selectedPid);
-      toast.success("Đã chuyển video vào approved_broll/");
+      await loadProducts();
+      toast.success("Đã duyệt dùng B-roll");
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -292,418 +272,118 @@ export function AffiliatePage({ onRenderStarted }: AffiliatePageProps) {
   const vault = detail?.vault || [];
   const approvedCount = vault.filter((v) => v.status === "approved" || v.status === "self_shot").length;
   const draftSummary = detail?.draft || null;
-  const canRender = approvedCount > 0 && priceToday.trim().length > 0 && !!draftSummary;
+  const step1Done = priceToday.trim().length > 0;
+  const step2Done = approvedCount > 0;
+  const step3Done = !!draftSummary;
 
   return (
-    <div className="space-y-4">
-      {/* Product switcher & quick create */}
-      <Card>
-        <CardContent className="p-3 flex flex-wrap items-center gap-2.5">
-          <NativeSelect
-            value={selectedPid}
-            onChange={(e) => setSelectedPid(e.target.value)}
-            className="h-8 w-64 text-xs"
-          >
-            <option value="">-- Chọn sản phẩm --</option>
-            {products.map((p) => (
-              <option key={p.product_id} value={p.product_id}>
-                {p.name} ({p.product_id}) • B-roll: {p.vault_approved || 0}
-              </option>
-            ))}
-          </NativeSelect>
+    <div className="flex flex-col lg:flex-row gap-4">
+      <ProductSidebar
+        products={products}
+        selectedPid={selectedPid}
+        onSelect={setSelectedPid}
+        onCreate={handleCreateProduct}
+        onDelete={handleDeleteProduct}
+      />
 
-          <Input
-            value={newPid}
-            onChange={(e) => setNewPid(e.target.value)}
-            placeholder="Mã SP mới (vd: sp_quat_01)"
-            className="h-8 w-44 text-xs"
+      <div className="flex-1 min-w-0 space-y-4">
+        {!selectedPid ? (
+          <EmptyState
+            icon={Package}
+            title="Chọn hoặc tạo một sản phẩm"
+            description="Nhập nguồn & giá hôm nay, duyệt B-roll, sau đó tạo kịch bản Fusion AI và xuất video."
           />
-          <Input
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            placeholder="Tên sản phẩm"
-            className="h-8 w-48 text-xs"
-          />
-          <Input
-            value={newPrice}
-            onChange={(e) => setNewPrice(e.target.value)}
-            placeholder="Giá hôm nay (vd: 149k)"
-            className="h-8 w-36 text-xs"
-          />
-          <Button size="sm" onClick={handleCreateProduct}>
-            <Plus className="h-3.5 w-3.5" /> Tạo SP
-          </Button>
-
-          {selectedPid && (
-            <div className="ml-auto flex items-center gap-2">
-              <Badge variant={approvedCount > 0 ? "default" : "destructive"}>
-                B-roll hợp lệ: {approvedCount}
-              </Badge>
-              <Badge variant="outline">Dữ liệu cô lập: workspace/affiliate/</Badge>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {!selectedPid ? (
-        <Card>
-          <CardContent className="py-12 text-center text-xs text-muted-foreground">
-            Tạo hoặc chọn một sản phẩm để bắt đầu (nhập nguồn, duyệt B-roll, tạo kịch bản AI).
-          </CardContent>
-        </Card>
-      ) : (
-        <Tabs defaultValue="vault">
-          <TabsList>
-            <TabsTrigger value="ingest">1. Nguồn & Giá hôm nay</TabsTrigger>
-            <TabsTrigger value="vault">2. Media Vault ({vault.length})</TabsTrigger>
-            <TabsTrigger value="fusion">3. Duyệt AI & Render</TabsTrigger>
-          </TabsList>
-
-          {/* 1. Ingest */}
-          <TabsContent value="ingest" className="space-y-3">
-            <Card>
-              <CardHeader className="py-3 px-4 flex-row items-center justify-between space-y-0">
-                <CardTitle className="text-sm">Dữ liệu 2 nguồn (tự lọc PII trước khi lưu)</CardTitle>
-                <Button size="sm" variant="outline" onClick={handleCopyBookmarklet}>
-                  <Copy className="h-3.5 w-3.5" /> Copy Bookmarklet lấy nguồn nhanh
-                </Button>
-              </CardHeader>
-              <CardContent className="space-y-3 text-xs">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <div>
-                    <label className="font-medium">Giá xác nhận hôm nay (bắt buộc)</label>
-                    <Input
-                      value={priceToday}
-                      onChange={(e) => setPriceToday(e.target.value)}
-                      placeholder="VD: 149k (kèm freeship)"
-                      className="mt-1 h-8 text-xs"
-                    />
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <div>
-                    <label className="font-medium">Insight / Nỗi đau (Threads)</label>
-                    <Textarea
-                      rows={7}
-                      value={threadsRaw}
-                      onChange={(e) => setThreadsRaw(e.target.value)}
-                      placeholder="Dán các câu comment/tâm sự thật trên Threads..."
-                      className="mt-1 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-medium">Thông số & Fact (TikTok Shop)</label>
-                    <Textarea
-                      rows={7}
-                      value={shopRaw}
-                      onChange={(e) => setShopRaw(e.target.value)}
-                      placeholder="Pin 4000mAh, 3 cấp gió, nặng 180g..."
-                      className="mt-1 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-medium">Đánh giá / Nhược điểm thật</label>
-                    <Textarea
-                      rows={7}
-                      value={reviewsRaw}
-                      onChange={(e) => setReviewsRaw(e.target.value)}
-                      placeholder="Bật mức 3 hơi ồn, giao 2 ngày..."
-                      className="mt-1 text-xs"
-                    />
-                  </div>
-                </div>
-                <Button size="sm" onClick={handleSaveIngest}>
-                  <Save className="h-3.5 w-3.5" /> Lưu nguồn & Giá hôm nay
-                </Button>
-              </CardContent>
-            </Card>
-          </TabsContent>
-
-          {/* 2. Media Vault */}
-          <TabsContent value="vault" className="space-y-3">
-            <Card>
-              <CardContent className="p-3 flex flex-wrap items-center gap-2">
-                <Input
-                  value={refUrl}
-                  onChange={(e) => setRefUrl(e.target.value)}
-                  placeholder="Dán link TikTok / video tham khảo để tải về reference_pending/..."
-                  className="h-8 flex-1 min-w-[260px] text-xs"
-                />
-                <Button size="sm" onClick={handleVaultDownload} disabled={downloading || !refUrl.trim()}>
-                  {downloading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-                  Tải tham khảo
-                </Button>
-
-                <label className="inline-flex">
-                  <input
-                    type="file"
-                    accept=".mp4,.mov,.webm,.mkv"
-                    className="hidden"
-                    onChange={(e) => handleUploadSelfShot(e.target.files?.[0])}
-                  />
-                  <span className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md border text-xs font-medium cursor-pointer hover:bg-muted">
-                    {uploadingSelf ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-                    Upload clip tự quay
-                  </span>
-                </label>
-              </CardContent>
-            </Card>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {vault.map((v) => {
-                const badge = STATUS_BADGE[v.status];
-                return (
-                  <Card key={v.video_id}>
-                    <CardContent className="p-3 space-y-2 text-xs">
-                      <video
-                        src={v.file_url}
-                        poster={v.thumb_url || undefined}
-                        controls
-                        className="w-full h-52 rounded bg-black object-contain"
-                      />
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium truncate">{v.creator_handle || v.video_id}</span>
-                        <Badge variant={badge.variant}>{badge.label}</Badge>
-                      </div>
-                      <div className="text-[11px] text-muted-foreground line-clamp-2">{v.caption}</div>
-                      <div className="text-[11px] text-muted-foreground">
-                        {v.duration}s • {v.width}x{v.height} • Trim: {formatTrimInput(v.trim_ranges) || "mặc định"}
-                      </div>
-                      {v.permission_note && (
-                        <div className="text-[11px] text-emerald-600 dark:text-emerald-400">
-                          Ghi chú: {v.permission_note}
-                        </div>
-                      )}
-                      {v.status !== "self_shot" && (
-                        <div className="flex flex-wrap gap-1.5 pt-1">
-                          <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => handleCopyDm(v.video_id)}>
-                            <Copy className="h-3 w-3" /> Mẫu DM
-                          </Button>
-                          {v.status === "pending" && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-7 text-[11px]"
-                              onClick={() => api.affVaultContacted(selectedPid, v.video_id).then(() => loadDetail(selectedPid))}
-                            >
-                              <MessageSquare className="h-3 w-3" /> Đã nhắn
-                            </Button>
-                          )}
-                          {v.status !== "approved" && (
-                            <Button
-                              size="sm"
-                              className="h-7 text-[11px]"
-                              onClick={() => {
-                                setApproveTarget(v);
-                                setApproveNote(v.permission_note || "");
-                                setApproveTrim(formatTrimInput(v.trim_ranges) || `0.5-${Math.min(3.5, v.duration || 3.5)}`);
-                              }}
-                            >
-                              <Check className="h-3 w-3" /> Duyệt dùng B-roll
-                            </Button>
-                          )}
-                          {v.status !== "rejected" && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-7 text-[11px] text-destructive"
-                              onClick={() => api.affVaultReject(selectedPid, v.video_id).then(() => loadDetail(selectedPid))}
-                            >
-                              <X className="h-3 w-3" /> Từ chối
-                            </Button>
-                          )}
-                        </div>
-                      )}
-                    </CardContent>
-                  </Card>
-                );
-              })}
-            </div>
-          </TabsContent>
-
-          {/* 3. AI Fusion & Render */}
-          <TabsContent value="fusion" className="space-y-3">
-            <Card>
-              <CardContent className="p-3 flex flex-wrap items-center gap-2">
-                <Input
-                  value={extraNote}
-                  onChange={(e) => setExtraNote(e.target.value)}
-                  placeholder="Yêu cầu thêm cho AI Fusion (tùy chọn)..."
-                  className="h-8 flex-1 min-w-[220px] text-xs"
-                />
-                <Button size="sm" onClick={handleDirect} disabled={directing}>
-                  {directing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                  AI Tạo Kịch bản Fusion
-                </Button>
-              </CardContent>
-            </Card>
-
-            {draftSummary && (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                <div className="lg:col-span-8 space-y-3">
-                  {draftSummary.risky_claims.length > 0 && (
-                    <Card className="border-amber-500/60 bg-amber-50/40 dark:bg-amber-950/20">
-                      <CardContent className="p-3 space-y-1 text-xs">
-                        <div className="font-medium flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
-                          <ShieldAlert className="h-4 w-4" /> Phát hiện từ khóa rủi ro TikTok Shop:
-                        </div>
-                        {draftSummary.risky_claims.map((h, i) => (
-                          <div key={i} className="text-[11px]">
-                            • Cảnh #{h.scene_index}: "<strong>{h.matched_phrase}</strong>" → {h.suggestion}
-                          </div>
-                        ))}
-                      </CardContent>
-                    </Card>
+        ) : (
+          <>
+            {/* Stepper Header */}
+            <div className="grid grid-cols-3 gap-2">
+              {([
+                { id: "ingest" as const, num: 1, title: "Nguồn & Giá hôm nay", ok: step1Done, meta: step1Done ? priceToday : "Chưa có giá" },
+                { id: "vault" as const, num: 2, title: "Kho B-roll (Vault)", ok: step2Done, meta: `${approvedCount}/${vault.length} sẵn sàng` },
+                { id: "fusion" as const, num: 3, title: "Kịch bản AI & Xuất", ok: step3Done, meta: step3Done ? `${draftSummary!.stats.word_count} từ` : "Chưa tạo" },
+              ]).map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setStep(s.id)}
+                  className={cn(
+                    "flex items-center gap-2.5 rounded-lg border p-2.5 text-left transition-colors cursor-pointer bg-card",
+                    step === s.id ? "border-primary ring-1 ring-primary" : "hover:bg-accent"
                   )}
-
-                  {draftSummary.warnings.length > 0 && (
-                    <Card className="border-destructive/40">
-                      <CardContent className="p-3 space-y-1 text-xs">
-                        {draftSummary.warnings.map((w, i) => (
-                          <div key={i} className="flex items-center gap-1.5 text-destructive">
-                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> {w.message}
-                          </div>
-                        ))}
-                      </CardContent>
-                    </Card>
+                >
+                  {s.ok ? (
+                    <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                  ) : (
+                    <AlertCircle className="h-4 w-4 text-amber-500 shrink-0" />
                   )}
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold truncate">{s.num}. {s.title}</div>
+                    <div className="text-[11px] text-muted-foreground truncate">{s.meta}</div>
+                  </div>
+                </button>
+              ))}
+            </div>
 
-                  {draftSummary.draft.scenes.map((sc, idx) => (
-                    <Card key={sc.id}>
-                      <CardContent className="p-3 space-y-2 text-xs">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <Badge variant="outline">Cảnh {idx + 1}</Badge>
-                            <Badge variant="secondary">{sc.beat}</Badge>
-                            <span className="font-medium">{sc.label}</span>
-                          </div>
-                        </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                          <div>
-                            <label className="text-[11px] text-muted-foreground">Hiển thị trên thẻ (display_text)</label>
-                            <Textarea
-                              rows={3}
-                              value={sc.display_text}
-                              onChange={(e) => {
-                                const scenes = draftSummary.draft.scenes.map((x) =>
-                                  x.id === sc.id ? { ...x, display_text: e.target.value } : x
-                                );
-                                setDetail((prev) =>
-                                  prev?.draft
-                                    ? { ...prev, draft: { ...prev.draft, draft: { ...prev.draft.draft, scenes } } }
-                                    : prev
-                                );
-                              }}
-                              className="mt-1 text-xs"
-                            />
-                          </div>
-                          <div>
-                            <label className="text-[11px] text-muted-foreground">Giọng đọc (tts_text)</label>
-                            <Textarea
-                              rows={3}
-                              value={sc.tts_text}
-                              onChange={(e) => {
-                                const scenes = draftSummary.draft.scenes.map((x) =>
-                                  x.id === sc.id ? { ...x, tts_text: e.target.value } : x
-                                );
-                                setDetail((prev) =>
-                                  prev?.draft
-                                    ? { ...prev, draft: { ...prev.draft, draft: { ...prev.draft.draft, scenes } } }
-                                    : prev
-                                );
-                              }}
-                              className="mt-1 text-xs"
-                            />
-                          </div>
-                        </div>
-                      </CardContent>
-                    </Card>
-                  ))}
-
-                  <Card>
-                    <CardContent className="p-3 flex flex-wrap items-center gap-2 text-xs">
-                      <Input
-                        value={draftSummary.draft.cta_text}
-                        onChange={(e) =>
-                          setDetail((prev) =>
-                            prev?.draft
-                              ? { ...prev, draft: { ...prev.draft, draft: { ...prev.draft.draft, cta_text: e.target.value } } }
-                              : prev
-                          )
-                        }
-                        placeholder="Banner CTA cuối video..."
-                        className="h-8 flex-1 text-xs"
-                      />
-                      <Button size="sm" variant="outline" onClick={() => handleSaveDraft(draftSummary.draft)} disabled={savingDraft}>
-                        <Save className="h-3.5 w-3.5" /> Lưu chỉnh sửa
-                      </Button>
-                    </CardContent>
-                  </Card>
-                </div>
-
-                <div className="lg:col-span-4 space-y-3">
-                  <Card>
-                    <CardHeader className="py-3 px-4">
-                      <CardTitle className="text-sm">Pre-Export & Xuất video Affiliate</CardTitle>
-                    </CardHeader>
-                    <CardContent className="space-y-3 text-xs">
-                      <div className="flex items-center justify-between">
-                        <span>Số từ / Thời lượng ước tính:</span>
-                        <strong>{draftSummary.stats.word_count} từ (~{draftSummary.stats.estimated_duration}s)</strong>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span>B-roll đã duyệt:</span>
-                        <Badge variant={approvedCount > 0 ? "default" : "destructive"}>{approvedCount} clip</Badge>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span>Giá hôm nay:</span>
-                        <Badge variant={priceToday.trim() ? "secondary" : "destructive"}>
-                          {priceToday.trim() || "Chưa xác nhận"}
-                        </Badge>
-                      </div>
-                      <div>
-                        <label className="text-muted-foreground">Vị trí thẻ trên B-roll</label>
-                        <NativeSelect
-                          value={preset}
-                          onChange={(e) => setPreset(e.target.value as "top_compact" | "center" | "bottom_compact")}
-                          className="mt-1 h-8 text-xs"
-                        >
-                          <option value="top_compact">Trên gọn (top_compact)</option>
-                          <option value="center">Giữa (center)</option>
-                          <option value="bottom_compact">Dưới gọn (bottom_compact)</option>
-                        </NativeSelect>
-                      </div>
-
-                      {!canRender && (
-                        <div className="rounded border border-destructive/40 bg-destructive/5 p-2 text-[11px] text-destructive">
-                          Khóa Render: Cần ít nhất 1 B-roll trong <code>approved_broll/</code> và đã điền Giá hôm nay.
-                        </div>
-                      )}
-
-                      <div className="flex gap-2">
-                        <Button size="sm" variant="outline" className="flex-1" disabled={!canRender || previewing} onClick={handlePreview}>
-                          {previewing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Eye className="h-3.5 w-3.5" />}
-                          Xem trước MP4
-                        </Button>
-                        <Button size="sm" className="flex-1" disabled={!canRender || rendering} onClick={handleRender}>
-                          {rendering ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Film className="h-3.5 w-3.5" />}
-                          Xuất MP4
-                        </Button>
-                      </div>
-
-                      {previewUrl && (
-                        <video src={previewUrl} controls className="w-full rounded border bg-black aspect-[9/16]" />
-                      )}
-                    </CardContent>
-                  </Card>
-                </div>
-              </div>
+            {step === "ingest" && (
+              <IngestStep
+                priceToday={priceToday}
+                onPriceChange={setPriceToday}
+                threadsRaw={threadsRaw}
+                onThreadsChange={setThreadsRaw}
+                shopRaw={shopRaw}
+                onShopChange={setShopRaw}
+                reviewsRaw={reviewsRaw}
+                onReviewsChange={setReviewsRaw}
+                onSave={handleSaveIngest}
+                onCopyBookmarklet={handleCopyBookmarklet}
+              />
             )}
-          </TabsContent>
-        </Tabs>
-      )}
 
-      {/* Approve B-roll Dialog */}
+            {step === "vault" && (
+              <VaultStep
+                vault={vault}
+                downloading={downloading}
+                uploadingSelf={uploadingSelf}
+                onDownload={handleVaultDownload}
+                onUploadSelfShot={handleUploadSelfShot}
+                onCopyDm={handleCopyDm}
+                onMarkContacted={(vid) => api.affVaultContacted(selectedPid, vid).then(() => loadDetail(selectedPid))}
+                onOpenApprove={(v) => {
+                  setApproveTarget(v);
+                  setApproveNote(v.permission_note || "");
+                  setApproveTrim(formatTrimInput(v.trim_ranges) || `0.5-${Math.min(3.5, v.duration || 3.5)}`);
+                }}
+                onReject={(vid) => api.affVaultReject(selectedPid, vid).then(() => loadDetail(selectedPid))}
+              />
+            )}
+
+            {step === "fusion" && (
+              <ScriptRenderStep
+                draftSummary={draftSummary}
+                extraNote={extraNote}
+                onExtraNoteChange={setExtraNote}
+                directing={directing}
+                savingDraft={savingDraft}
+                preset={preset}
+                onPresetChange={setPreset}
+                approvedCount={approvedCount}
+                priceToday={priceToday}
+                previewUrl={previewUrl}
+                previewing={previewing}
+                rendering={rendering}
+                onDirect={handleDirect}
+                onUpdateDraft={(next) =>
+                  setDetail((prev) => (prev?.draft ? { ...prev, draft: { ...prev.draft, draft: next } } : prev))
+                }
+                onSaveDraft={handleSaveDraft}
+                onPreview={handlePreview}
+                onRender={handleRender}
+              />
+            )}
+          </>
+        )}
+      </div>
+
       <Dialog open={!!approveTarget} onOpenChange={(o) => !o && setApproveTarget(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
@@ -738,7 +418,7 @@ export function AffiliatePage({ onRenderStarted }: AffiliatePageProps) {
               />
             </div>
             <Button className="w-full" size="sm" onClick={handleConfirmApprove}>
-              <Check className="h-3.5 w-3.5" /> Duyệt & Chuyển sang approved_broll/
+              <Check className="h-3.5 w-3.5" /> Duyệt &amp; Chuyển sang approved_broll/
             </Button>
           </div>
         </DialogContent>

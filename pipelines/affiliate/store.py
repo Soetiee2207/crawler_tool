@@ -90,6 +90,11 @@ class AffiliateStore:
     def list_products(self) -> list[dict]:
         return [dict(r) for r in self.db.execute("SELECT * FROM products ORDER BY updated_at DESC")]
 
+    def delete_product(self, product_id: str) -> None:
+        self.db.execute("DELETE FROM affiliate_videos WHERE product_id = ?", (product_id,))
+        self.db.execute("DELETE FROM products WHERE product_id = ?", (product_id,))
+        self.db.commit()
+
     def add_video(self, product_id: str, title: str, path: Path, duration: float, spec: dict) -> int:
         cur = self.db.execute(
             "INSERT INTO affiliate_videos (product_id, title, path, duration, spec_json) VALUES (?, ?, ?, ?, ?)",

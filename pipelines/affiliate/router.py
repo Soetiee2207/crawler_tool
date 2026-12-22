@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -147,6 +148,17 @@ def create_router(jobs: JobManager | None = None, base_dir: Path | None = None) 
             "draft": summarize_draft(draft) if draft else None,
             "vault": [_vault_item_dict(x, pid) for x in manifest.items],
         }
+
+    @router.delete("/products/{product_id}")
+    def delete_product(product_id: str):
+        pid = safe_product_id(product_id)
+        prod = store.get_product(pid)
+        if not prod:
+            raise HTTPException(404, "Không tìm thấy sản phẩm")
+        store.delete_product(pid)
+        paths = get_product_paths(pid, base_dir=base_dir)
+        shutil.rmtree(paths.root, ignore_errors=True)
+        return {"ok": True, "product_id": pid}
 
     @router.patch("/products/{product_id}/price")
     def confirm_price(product_id: str, req: PriceConfirmRequest):

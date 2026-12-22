@@ -5,7 +5,9 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from threads_crawler import PROJECT_ROOT, cards, catalog, cleanup, cli, guardrails, media, storage, video, web
+from core import PROJECT_ROOT, cards, catalog, media, sanitizer as guardrails, spec, timeline
+from pipelines.threads import spec_adapter, storage
+from threads_crawler import cli, web
 
 
 class UpgradeTests(unittest.TestCase):
@@ -26,7 +28,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(guardrails.clamp_meme_duration(3.5, 1.5), 1.5)
 
     def test_split_segment_by_duration(self):
-        seg = video.Segment(
+        seg = spec.Segment(
             kind="post",
             username="tester",
             display_text="Câu thứ nhất rất dài để kiểm tra tách đôi thẻ. Câu thứ hai cũng dài tương tự để giữ nhịp video.",
@@ -44,10 +46,10 @@ class UpgradeTests(unittest.TestCase):
     def test_voice_alternation(self):
         cat = catalog.load_catalog()
         segs = [
-            video.Segment(kind="post", username="op", display_text="Bài gốc", read_text="Bài gốc"),
-            video.Segment(kind="reply", username="c1", display_text="Cmt 1", read_text="Cmt 1"),
-            video.Segment(kind="reply", username="c2", display_text="Cmt 2", read_text="Cmt 2"),
-            video.Segment(kind="reply", username="c3", display_text="Cmt 3", read_text="Cmt 3"),
+            spec.Segment(kind="post", username="op", display_text="Bài gốc", read_text="Bài gốc"),
+            spec.Segment(kind="reply", username="c1", display_text="Cmt 1", read_text="Cmt 1"),
+            spec.Segment(kind="reply", username="c2", display_text="Cmt 2", read_text="Cmt 2"),
+            spec.Segment(kind="reply", username="c3", display_text="Cmt 3", read_text="Cmt 3"),
         ]
         out = guardrails.enforce_voice_alternation(segs, cat)
         gender_by_id = {v.voice_id: v.gender for v in cat.voices.values() if v.voice_id}
@@ -119,7 +121,7 @@ class UpgradeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             data_dir = Path(tmp)
             old_vid = r"D:\Projects\soevibes\crawler_tool\data\videos\2026-12-01\clip.mp4"
-            rebased = storage.rebase_data_path(old_vid, data_dir)
+            rebased = spec.rebase_data_path(old_vid, data_dir)
             self.assertEqual(Path(rebased), data_dir.resolve() / "videos" / "2026-12-01" / "clip.mp4")
 
             st = storage.Store(data_dir)
@@ -140,31 +142,31 @@ class UpgradeTests(unittest.TestCase):
         mats = media.list_materials()
         if not mats["memes"] or not mats["backgrounds"]:
             self.skipTest("Missing memes or backgrounds")
-        seg1 = video.Segment(id="s1", username="op", display_text="A", read_text="A")
-        seg2 = video.Segment(id="s2", username="c1", display_text="B", read_text="B")
-        meme = video.MemeItem(
+        seg1 = spec.Segment(id="s1", username="op", display_text="A", read_text="A")
+        seg2 = spec.Segment(id="s2", username="c1", display_text="B", read_text="B")
+        meme = spec.MemeItem(
             id="m1",
             path=mats["memes"][0]["path"],
-            anchor=video.Anchor(seg="s1", offset=0.0, edge="end"),
+            anchor=spec.Anchor(seg="s1", offset=0.0, edge="end"),
             duration=3.0,
         )
-        proj = video.Project(
+        proj = spec_adapter.Project(
             id="tl_test",
             segments=[seg1, seg2],
             memes=[meme],
-            background=video.Background(path=mats["backgrounds"][0]["path"], start=0.0),
+            background=spec.Background(path=mats["backgrounds"][0]["path"], start=0.0),
             speed=1.0,
             gap=0.5,
             wait_for_memes=True,
         )
-        tl_wait = video.Timeline(proj, {"s1": 2.0, "s2": 2.0})
+        tl_wait = timeline.Timeline(spec_adapter.project_to_spec(proj), {"s1": 2.0, "s2": 2.0})
         # s1 starts at LEAD_IN (0.35), reads for 2.0s (read_end=2.35), meme starts at read_end + 0.08 = 2.43
         self.assertAlmostEqual(tl_wait.seg_read_end["s1"], 2.35, places=2)
-        self.assertAlmostEqual(tl_wait.memes["m1"][0], 2.35 + video.AFTER_TTS_PAD, places=2)
+        self.assertAlmostEqual(tl_wait.memes["m1"][0], 2.35 + timeline.AFTER_TTS_PAD, places=2)
         self.assertGreaterEqual(tl_wait.seg["s2"][0], tl_wait.memes["m1"][1] + 0.49)
 
         proj_nowait = proj.model_copy(update={"wait_for_memes": False})
-        tl_nowait = video.Timeline(proj_nowait, {"s1": 2.0, "s2": 2.0})
+        tl_nowait = timeline.Timeline(spec_adapter.project_to_spec(proj_nowait), {"s1": 2.0, "s2": 2.0})
         self.assertAlmostEqual(tl_nowait.seg["s2"][0], 2.35 + 0.5, places=2)
 
     def test_preview_render_endpoint(self):
@@ -174,18 +176,18 @@ class UpgradeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             app = web.create_app(Path(tmp))
             with TestClient(app) as client:
-                proj = video.Project(
+                proj = spec_adapter.Project(
                     id="test_prev",
-                    segments=[video.Segment(id="s1", username="op", display_text="Xin chào", read_text="")],
+                    segments=[spec.Segment(id="s1", username="op", display_text="Xin chào", read_text="")],
                     memes=[
-                        video.MemeItem(
+                        spec.MemeItem(
                             id="m1",
                             path=mats["memes"][0]["path"],
-                            anchor=video.Anchor(seg="s1", offset=0.0, edge="end"),
+                            anchor=spec.Anchor(seg="s1", offset=0.0, edge="end"),
                             duration=2.0,
                         )
                     ],
-                    background=video.Background(path=mats["backgrounds"][0]["path"], start=0.0),
+                    background=spec.Background(path=mats["backgrounds"][0]["path"], start=0.0),
                     silent=1.0,
                     hide_card_during_meme=True,
                 )
@@ -218,30 +220,30 @@ class UpgradeTests(unittest.TestCase):
         mats = media.list_materials()
         if not mats["memes"] or not mats["backgrounds"] or not mats["sfx"]:
             self.skipTest("Missing assets")
-        seg1 = video.Segment(id="s1", username="op", display_text="Câu một", read_text="Câu một")
-        meme = video.MemeItem(
+        seg1 = spec.Segment(id="s1", username="op", display_text="Câu một", read_text="Câu một")
+        meme = spec.MemeItem(
             id="m1",
             path=mats["memes"][0]["path"],
-            anchor=video.Anchor(seg="s1", offset=0.0, edge="end"),
+            anchor=spec.Anchor(seg="s1", offset=0.0, edge="end"),
             trigger="end",
             duration=2.0,
         )
-        sfx = video.SfxItem(
+        sfx = spec.SfxItem(
             id="x1",
             path=mats["sfx"][0]["path"],
-            anchor=video.Anchor(seg="s1", offset=0.0, edge="end"),
+            anchor=spec.Anchor(seg="s1", offset=0.0, edge="end"),
             duration=5.0,
         )
-        proj = video.Project(
+        proj = spec_adapter.Project(
             id="lock_test",
             segments=[seg1],
             memes=[meme],
             sfx=[sfx],
-            background=video.Background(path=mats["backgrounds"][0]["path"], start=0.0),
+            background=spec.Background(path=mats["backgrounds"][0]["path"], start=0.0),
             speed=1.0,
             wait_for_memes=False,
         )
-        tl = video.Timeline(proj, {"s1": 4.0})
+        tl = timeline.Timeline(spec_adapter.project_to_spec(proj), {"s1": 4.0})
         # s1 starts 0.35, read_len=4.0 -> read_end=4.35 -> end trigger at 0.35 + 0.65*4.0 = 2.95
         self.assertAlmostEqual(tl.memes["m1"][0], 2.95, places=2)
         # total locked to segments_end (4.35) + TAIL (0.6) = 4.95, even though sfx duration=5.0
@@ -255,23 +257,23 @@ class UpgradeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             app = web.create_app(Path(tmp))
             with TestClient(app) as client:
-                proj = video.Project(
+                proj = spec_adapter.Project(
                     id="pref_test",
-                    segments=[video.Segment(id="s1", username="op", display_text="Xin chào mọi người nha", read_text="Xin chào mọi người nha")],
+                    segments=[spec.Segment(id="s1", username="op", display_text="Xin chào mọi người nha", read_text="Xin chào mọi người nha")],
                     memes=[
-                        video.MemeItem(
+                        spec.MemeItem(
                             id="m1",
                             path=mats["memes"][0]["path"],
-                            anchor=video.Anchor(seg="s1", offset=0.0, edge="end"),
+                            anchor=spec.Anchor(seg="s1", offset=0.0, edge="end"),
                             trigger="after_tts",
                             duration=2.0,
                             position="bottom-center",
                             volume=0.3,
                         )
                     ],
-                    sfx=[video.SfxItem(id="x1", path=mats["sfx"][0]["path"], anchor=video.Anchor(seg="s1", offset=0.0, edge="end"), volume=0.3)],
-                    music=[video.MusicItem(id="b1", path=mats["music"][0]["path"], volume=0.28)],
-                    background=video.Background(path=mats["backgrounds"][0]["path"], start=0.0),
+                    sfx=[spec.SfxItem(id="x1", path=mats["sfx"][0]["path"], anchor=spec.Anchor(seg="s1", offset=0.0, edge="end"), volume=0.3)],
+                    music=[spec.MusicItem(id="b1", path=mats["music"][0]["path"], volume=0.28)],
+                    background=spec.Background(path=mats["backgrounds"][0]["path"], start=0.0),
                     watermark="@testwm",
                 )
                 r_pre = client.post("/api/preflight", json=proj.model_dump())
@@ -279,7 +281,7 @@ class UpgradeTests(unittest.TestCase):
                 rep = r_pre.json()
                 self.assertEqual(rep["geometry"]["overlaps"], [])
                 self.assertIsNotNone(rep["geometry"]["watermark_bbox"])
-                self.assertEqual(rep["geometry"]["watermark_bbox"][1], video.WATERMARK_Y)
+                self.assertEqual(rep["geometry"]["watermark_bbox"][1], timeline.WATERMARK_Y)
                 self.assertEqual(rep["scenes"][0]["audio_owner_after_tts"], "meme_audio")
                 self.assertGreaterEqual(rep["scenes"][0]["meme_start"], rep["scenes"][0]["tts_end"] + 0.07)
 
@@ -295,23 +297,23 @@ class UpgradeTests(unittest.TestCase):
         trans_sfx = next((s.file_path for s in cat.sfx if s.category == "transition"), mats["sfx"][0]["path"])
         react_sfx = next((s.file_path for s in cat.sfx if s.category == "reaction"), mats["sfx"][0]["path"])
 
-        s1 = video.Segment(id="s1", username="op", display_text="A", read_text="A")
-        s2 = video.Segment(id="s2", username="c1", display_text="B", read_text="B")
-        m1 = video.MemeItem(id="m1", path=audio_meme, anchor=video.Anchor(seg="s1", edge="end"), trigger="after_tts", duration=2.5, volume=0.85)
-        x_trans = video.SfxItem(id="xt", path=trans_sfx, anchor=video.Anchor(seg="s1", edge="start"), category="transition", duration=0.30, volume=0.35)
-        x_react1 = video.SfxItem(id="xr1", path=react_sfx, anchor=video.Anchor(seg="s1", edge="end"), category="reaction", volume=0.85)
-        x_react2 = video.SfxItem(id="xr2", path=react_sfx, anchor=video.Anchor(seg="s2", edge="end"), category="reaction", volume=0.85)
-        x_react3 = video.SfxItem(id="xr3", path=react_sfx, anchor=video.Anchor(seg="s2", edge="end"), category="reaction", volume=0.85)
+        s1 = spec.Segment(id="s1", username="op", display_text="A", read_text="A")
+        s2 = spec.Segment(id="s2", username="c1", display_text="B", read_text="B")
+        m1 = spec.MemeItem(id="m1", path=audio_meme, anchor=spec.Anchor(seg="s1", edge="end"), trigger="after_tts", duration=2.5, volume=0.85)
+        x_trans = spec.SfxItem(id="xt", path=trans_sfx, anchor=spec.Anchor(seg="s1", edge="start"), category="transition", duration=0.30, volume=0.35)
+        x_react1 = spec.SfxItem(id="xr1", path=react_sfx, anchor=spec.Anchor(seg="s1", edge="end"), category="reaction", volume=0.85)
+        x_react2 = spec.SfxItem(id="xr2", path=react_sfx, anchor=spec.Anchor(seg="s2", edge="end"), category="reaction", volume=0.85)
+        x_react3 = spec.SfxItem(id="xr3", path=react_sfx, anchor=spec.Anchor(seg="s2", edge="end"), category="reaction", volume=0.85)
 
-        proj = video.Project(
+        proj = spec_adapter.Project(
             id="mutex_test",
             segments=[s1, s2],
             memes=[m1],
             sfx=[x_trans, x_react1, x_react2, x_react3],
-            background=video.Background(path=mats["backgrounds"][0]["path"], start=0.0),
+            background=spec.Background(path=mats["backgrounds"][0]["path"], start=0.0),
             speed=1.0,
         )
-        tl = video.Timeline(proj, {"s1": 3.0, "s2": 2.0})
+        tl = timeline.Timeline(spec_adapter.project_to_spec(proj), {"s1": 3.0, "s2": 2.0})
         # Scene 1 has meme_audio -> transition SFX allowed, reaction SFX dropped
         self.assertEqual(tl.audio_plan["owner_by_seg"]["s1"], "meme_audio")
         self.assertIn("xt", tl.audio_plan["allowed_sfx_ids"])
@@ -329,10 +331,10 @@ class UpgradeTests(unittest.TestCase):
         if not mats["memes"]:
             self.skipTest("No memes")
         src = media.safe_material(mats["memes"][0]["path"], "memes")
-        w, h = video.meme_size(src, 0.38)
+        w, h = timeline.meme_size(src, 0.38)
         self.assertGreaterEqual(max(w, h), 320)
-        self.assertLessEqual(w, video.MEME_MAX_W)
-        self.assertLessEqual(h, video.MEME_MAX_H)
+        self.assertLessEqual(w, timeline.MEME_MAX_W)
+        self.assertLessEqual(h, timeline.MEME_MAX_H)
 
     def test_paths_locked_to_project_root_and_storage_stats(self):
         parser = cli.build_parser()

@@ -151,6 +151,7 @@ export interface ProjectSummary {
   id: string;
   name: string;
   posts: number;
+  post_codes?: string[];
   segments: number;
   memes: number;
   sfx: number;
@@ -221,6 +222,7 @@ export interface JobInfo {
   progress: number;
   message: string;
   detail: string[];
+  log?: [number, string][];
   result?: Record<string, unknown>;
   error?: string | null;
 }

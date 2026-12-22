@@ -76,6 +76,15 @@ class StarRequest(BaseModel):
     starred: bool
 
 
+class BulkPostsRequest(BaseModel):
+    codes: list[str] = Field(default_factory=list)
+
+
+class BulkStarRequest(BaseModel):
+    codes: list[str] = Field(default_factory=list)
+    starred: bool = True
+
+
 class SourceRequest(BaseModel):
     username: str
 
@@ -210,6 +219,15 @@ def create_router(
     @router.delete("/api/posts")
     def delete_unstarred_posts():
         return {"ok": True, "deleted": store.delete_unstarred()}
+
+    @router.post("/api/posts/bulk-delete")
+    def bulk_delete_posts(req: BulkPostsRequest):
+        return {"ok": True, "deleted": store.delete_posts(req.codes)}
+
+    @router.post("/api/posts/bulk-star")
+    def bulk_star_posts(req: BulkStarRequest):
+        updated = store.bulk_set_starred(req.codes, req.starred)
+        return {"ok": True, "updated": updated, "starred": store.count_starred()}
 
     @router.put("/api/posts/{code}/star")
     def star_post(code: str, req: StarRequest):

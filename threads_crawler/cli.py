@@ -73,7 +73,7 @@ def cmd_mark_used(args: argparse.Namespace) -> None:
 
 
 async def cmd_memes(args: argparse.Namespace) -> None:
-    from . import vlipsy
+    from core.asset_crawlers import vlipsy
 
     clips = await vlipsy.fetch_clips(args.source, limit=args.limit, max_duration=args.max_duration)
     added = await asyncio.to_thread(vlipsy.download_clips, clips)
@@ -83,7 +83,7 @@ async def cmd_memes(args: argparse.Namespace) -> None:
 
 
 async def cmd_greenscreen(args: argparse.Namespace) -> None:
-    from . import greenscreen
+    from core.asset_crawlers import greenscreen
 
     clips = await asyncio.to_thread(greenscreen.fetch_clips, limit=args.limit, category=args.category)
     print(f"Đã tìm thấy {len(clips)} clip tiềm năng từ greenscreenmemes.com...")
@@ -96,10 +96,10 @@ async def cmd_greenscreen(args: argparse.Namespace) -> None:
 
 
 def cmd_sfx(args: argparse.Namespace) -> None:
-    from . import sfx
+    from core.asset_crawlers import myinstants
 
-    added = sfx.crawl(args.sources or sfx.DEFAULT_SOURCES, limit=args.limit, pages=args.pages,
-                      max_duration=args.max_duration)
+    added = myinstants.crawl(args.sources or myinstants.DEFAULT_SOURCES, limit=args.limit, pages=args.pages,
+                             max_duration=args.max_duration)
     for cat, n in sorted(added.items(), key=lambda kv: -kv[1]):
         print(f"  {cat}: +{n}")
     print(f"Xong: {sum(added.values())} sfx mới trong materials/sfx/ (đã có thì bỏ qua)")
