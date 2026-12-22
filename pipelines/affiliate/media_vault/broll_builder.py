@@ -24,7 +24,11 @@ def build_clips(product_id: str, *, base_dir: Path | None = None) -> list[ClipIt
 
     clips: list[ClipItem] = []
     for item in manifest.items:
+        if item.media_type != "video":
+            continue
         if item.status not in ("approved", "self_shot"):
+            continue
+        if not item.selected_for_render:
             continue
         candidate = (paths.media_dir / item.file_rel_path).resolve()
         # Hard physical isolation check

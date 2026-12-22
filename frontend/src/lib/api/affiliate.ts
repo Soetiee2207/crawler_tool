@@ -33,6 +33,48 @@ export const affiliateApi = {
       reviews_raw_text: string;
     }
   ) => request(`/api/affiliate/products/${encodeURIComponent(pid)}/ingest`, { method: "POST", json: body }),
+  affDownloadReviewMedia: (
+    pid: string,
+    body: { media_ids: string[]; select_as_broll?: boolean; permission_noted?: boolean }
+  ) =>
+    request<JobInfo>(`/api/affiliate/products/${encodeURIComponent(pid)}/review-media/download`, {
+      method: "POST",
+      json: body,
+    }),
+  affPatchReviewMedia: (
+    pid: string,
+    mediaId: string,
+    body: { selected_as_broll?: boolean; permission_noted?: boolean }
+  ) =>
+    request(`/api/affiliate/products/${encodeURIComponent(pid)}/review-media/${encodeURIComponent(mediaId)}`, {
+      method: "PATCH",
+      json: body,
+    }),
+  affImportReviewMedia: (
+    pid: string,
+    items: {
+      review_id: string;
+      media_url: string;
+      media_type: "video" | "image";
+      reviewer_handle: string;
+      reviewer_name: string;
+      review_text: string;
+      rating?: number | null;
+    }[]
+  ) =>
+    request<{
+      imported: AffiliateVaultItem[];
+      skipped: { url: string; reason: string }[];
+      errors: { url: string; error: string }[];
+    }>(`/api/affiliate/products/${encodeURIComponent(pid)}/vault/import-review-media`, {
+      method: "POST",
+      json: { items },
+    }),
+  affToggleVaultSelect: (pid: string, vid: string, selected: boolean) =>
+    request<AffiliateVaultItem>(
+      `/api/affiliate/products/${encodeURIComponent(pid)}/vault/${encodeURIComponent(vid)}/select`,
+      { method: "PATCH", json: { selected } }
+    ),
   affVaultDownload: (pid: string, url: string) =>
     request<AffiliateVaultItem>(`/api/affiliate/products/${encodeURIComponent(pid)}/vault/download`, {
       method: "POST",

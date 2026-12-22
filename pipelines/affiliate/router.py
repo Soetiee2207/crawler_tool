@@ -29,12 +29,15 @@ from .fusion_director import (
     summarize_draft,
 )
 from .ingest import (
+    ExtensionImportPayload,
     ManualIngestRequest,
     ReceiverIngestPayload,
     build_bookmarklet_snippet,
+    import_from_extension,
     ingest_from_receiver,
     ingest_manual,
     load_product_source,
+    save_product_source,
 )
 from .media_vault import (
     DownloadFailedError,
@@ -43,11 +46,14 @@ from .media_vault import (
     YtDlpNotInstalledError,
     approve_video,
     download_reference_video,
+    download_selected_review_media,
     generate_dm_template,
+    import_review_media_batch,
     import_self_shot,
     load_manifest,
     mark_contacted,
     reject_video,
+    set_selected_for_render,
     update_trim_ranges,
 )
 from .paths import WORKSPACE_DIR, get_product_paths, safe_product_id
@@ -84,6 +90,35 @@ class VaultTrimRequest(BaseModel):
     trim_ranges: list[tuple[float, float]]
 
 
+class ReviewMediaDownloadRequest(BaseModel):
+    media_ids: list[str] = Field(min_length=1, max_length=60)
+    select_as_broll: bool = True
+    permission_noted: bool = False
+
+
+class ReviewMediaPatchRequest(BaseModel):
+    selected_as_broll: bool | None = None
+    permission_noted: bool | None = None
+
+
+class ReviewMediaImportItem(BaseModel):
+    review_id: str = ""
+    media_url: str
+    media_type: Literal["video", "image"] = "image"
+    reviewer_handle: str = ""
+    reviewer_name: str = ""
+    review_text: str = ""
+    rating: int | None = None
+
+
+class ReviewMediaImportRequest(BaseModel):
+    items: list[ReviewMediaImportItem] = Field(min_length=1, max_length=40)
+
+
+class VaultSelectRequest(BaseModel):
+    selected: bool
+
+
 class AffiliateDirectRequest(BaseModel):
     extra_instruction: str = ""
 
@@ -117,6 +152,17 @@ def create_router(jobs: JobManager | None = None, base_dir: Path | None = None) 
 
     # ── Products ─────────────────────────────────────────────────────────────
 
+    @router.options("/products")
+    def list_products_preflight():
+        return Response(
+            status_code=204,
+            headers={
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+                "Access-Control-Allow-Headers": "Content-Type",
+            },
+        )
+
     @router.get("/products")
     def list_products():
         items = store.list_products()
@@ -125,7 +171,7 @@ def create_router(jobs: JobManager | None = None, base_dir: Path | None = None) 
             manifest = load_manifest(paths.manifest_json, p["product_id"])
             p["vault_pending"] = sum(1 for x in manifest.items if x.status in ("pending", "contacted"))
             p["vault_approved"] = sum(1 for x in manifest.items if x.status in ("approved", "self_shot"))
-        return items
+        return JSONResponse(content=items, headers={"Access-Control-Allow-Origin": "*"})
 
     @router.post("/products")
     def create_product(req: ProductCreateRequest):
@@ -216,6 +262,89 @@ def create_router(jobs: JobManager | None = None, base_dir: Path | None = None) 
         src = ingest_manual(pid, req, base_dir=base_dir)
         store.upsert_product(pid, src.product_name, confirmed_price_today=src.confirmed_price_today)
         return src.model_dump()
+
+    @router.options("/import-from-extension")
+    def import_extension_preflight():
+        return Response(
+            status_code=204,
+            headers={
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "POST, OPTIONS",
+                "Access-Control-Allow-Headers": "Content-Type",
+            },
+        )
+
+    @router.post("/import-from-extension")
+    def import_extension(payload: ExtensionImportPayload):
+        matched_pid = None
+        if not (payload.product_id or "").strip():
+            hit = store.find_by_shop_source(payload.product_url, payload.product_name)
+            if hit:
+                matched_pid = hit["product_id"]
+        src, created = import_from_extension(payload, matched_product_id=matched_pid, base_dir=base_dir)
+        store.upsert_product(
+            src.product_id,
+            src.product_name,
+            confirmed_price_today=src.confirmed_price_today,
+            shop_source=src.source_url,
+        )
+        return JSONResponse(
+            content={
+                "ok": True,
+                "created": created,
+                "product_id": src.product_id,
+                "product_name": src.product_name,
+                "confirmed_price_today": src.confirmed_price_today,
+                "source_url": src.source_url,
+                "review_count": len(src.shop_reviews),
+                "media_count": len(src.review_media),
+            },
+            headers={"Access-Control-Allow-Origin": "*"},
+        )
+
+    @router.post("/products/{product_id}/review-media/download")
+    def download_review_media_job(product_id: str, req: ReviewMediaDownloadRequest):
+        pid = safe_product_id(product_id)
+
+        def run(progress):
+            return download_selected_review_media(
+                pid,
+                req.media_ids,
+                select_as_broll=req.select_as_broll,
+                permission_noted=req.permission_noted,
+                base_dir=base_dir,
+                on_progress=progress,
+            )
+
+        job = job_mgr.submit(
+            "affiliate_review_media_dl",
+            f"Tải review media: {pid} ({len(req.media_ids)})",
+            run,
+            [f"count={len(req.media_ids)}"],
+            queue_name="crawl",
+        )
+        return job_mgr.get(job.id)
+
+    @router.patch("/products/{product_id}/review-media/{media_id}")
+    def patch_review_media(product_id: str, media_id: str, req: ReviewMediaPatchRequest):
+        pid = safe_product_id(product_id)
+        src = load_product_source(pid, base_dir=base_dir)
+        if not src:
+            raise HTTPException(404, "Không tìm thấy sản phẩm")
+        target = next((m for m in src.review_media if m.id == media_id), None)
+        if not target:
+            raise HTTPException(404, "Không tìm thấy media review")
+        if req.selected_as_broll is not None:
+            target.selected_as_broll = bool(req.selected_as_broll)
+            if target.vault_video_id:
+                try:
+                    set_selected_for_render(pid, target.vault_video_id, bool(req.selected_as_broll), base_dir=base_dir)
+                except KeyError:
+                    pass
+        if req.permission_noted is not None:
+            target.permission_noted = bool(req.permission_noted)
+        save_product_source(src, base_dir=base_dir)
+        return target.model_dump()
 
     # ── Media Vault & Permission Gate ────────────────────────────────────────
 
@@ -327,6 +456,26 @@ def create_router(jobs: JobManager | None = None, base_dir: Path | None = None) 
         except KeyError as e:
             raise HTTPException(404, str(e))
         return _vault_item_dict(item, pid)
+
+    @router.patch("/products/{product_id}/vault/{video_id}/select")
+    def vault_toggle_select(product_id: str, video_id: str, req: VaultSelectRequest):
+        pid = safe_product_id(product_id)
+        try:
+            item = set_selected_for_render(pid, video_id, req.selected, base_dir=base_dir)
+        except KeyError as e:
+            raise HTTPException(404, str(e))
+        return _vault_item_dict(item, pid)
+
+    @router.post("/products/{product_id}/vault/import-review-media")
+    async def vault_import_review_media(product_id: str, req: ReviewMediaImportRequest):
+        pid = safe_product_id(product_id)
+        payload = [x.model_dump() for x in req.items]
+        result = await asyncio.to_thread(import_review_media_batch, pid, payload, base_dir=base_dir)
+        return {
+            "imported": [_vault_item_dict(x, pid) for x in result["imported"]],
+            "skipped": result["skipped"],
+            "errors": result["errors"],
+        }
 
     @router.get("/products/{product_id}/vault/{video_id}/dm-template")
     def vault_dm_template(product_id: str, video_id: str):

@@ -87,6 +87,20 @@ class AffiliateStore:
         r = self.db.execute("SELECT * FROM products WHERE product_id = ?", (product_id,)).fetchone()
         return dict(r) if r else None
 
+    def find_by_shop_source(self, shop_url: str = "", product_name: str = "") -> dict | None:
+        clean_url = (shop_url or "").split("?")[0].split("#")[0].strip().lower()
+        if clean_url:
+            for row in self.list_products():
+                row_url = str(row.get("shop_source") or "").split("?")[0].split("#")[0].strip().lower()
+                if row_url and row_url == clean_url:
+                    return row
+        clean_name = (product_name or "").strip().lower()
+        if len(clean_name) >= 6:
+            for row in self.list_products():
+                if str(row.get("name") or "").strip().lower() == clean_name:
+                    return row
+        return None
+
     def list_products(self) -> list[dict]:
         return [dict(r) for r in self.db.execute("SELECT * FROM products ORDER BY updated_at DESC")]
 

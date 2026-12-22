@@ -64,6 +64,8 @@ def build_render_spec(
     meme_by_id = {m.id: m for m in cat.memes}
     sfx_by_id = {s.id: s for s in cat.sfx}
 
+    paths = get_product_paths(product_id, base_dir=base_dir)
+    media_root = paths.media_dir.resolve()
     segments: list[Segment] = []
     memes: list[MemeItem] = []
     sfx_items: list[SfxItem] = []
@@ -74,6 +76,12 @@ def build_render_spec(
         role_cfg = voice_by_role.get(sc.voice_role)
         seg_voice = voice or (role_cfg.voice_id if role_cfg and role_cfg.voice_id else default_voice)
 
+        resolved_image_path: str | None = None
+        if sc.image_rel_path:
+            cand_img = (media_root / sc.image_rel_path).resolve()
+            if cand_img.is_relative_to(media_root) and cand_img.is_file():
+                resolved_image_path = str(cand_img)
+
         seg = Segment(
             id=sc.id,
             post_code=active_draft.product_id,
@@ -83,6 +91,7 @@ def build_render_spec(
             verified=False,
             display_text=clean_disp,
             read_text=read_txt,
+            image_path=resolved_image_path,
             badge=sc.label or f"Giá hôm nay: {active_draft.confirmed_price_today}",
             voice=seg_voice,
         )

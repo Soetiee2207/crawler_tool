@@ -387,9 +387,30 @@ export interface AffiliateProduct {
   vault_approved?: number;
 }
 
+export interface ReviewMediaCandidate {
+  url: string;
+  media_type: "video" | "image";
+  poster_url?: string | null;
+  width?: number | null;
+  height?: number | null;
+  duration?: number | null;
+  downloaded_id?: string | null;
+}
+
+export interface ShopReviewRecord {
+  review_id: string;
+  reviewer_name: string;
+  reviewer_handle: string;
+  rating?: number | null;
+  sku_info?: string;
+  text: string;
+  created_at?: string;
+  media: ReviewMediaCandidate[];
+}
+
 export interface AffiliateVaultItem {
   video_id: string;
-  source_type: "crawled" | "self_shot";
+  source_type: "crawled" | "self_shot" | "shop_review";
   source_url?: string | null;
   creator_handle: string;
   caption: string;
@@ -397,11 +418,17 @@ export interface AffiliateVaultItem {
   width: number;
   height: number;
   status: "pending" | "contacted" | "approved" | "rejected" | "self_shot";
+  file_rel_path?: string;
   file_url: string;
   thumb_url?: string | null;
   proof_url?: string | null;
   permission_note: string;
   trim_ranges: [number, number][];
+  media_type?: "video" | "image";
+  review_id?: string | null;
+  review_text?: string;
+  review_rating?: number | null;
+  selected_for_render?: boolean;
 }
 
 export interface AffiliateSceneDraft {
@@ -414,6 +441,7 @@ export interface AffiliateSceneDraft {
   meme_id?: string | null;
   meme_trigger: "after_tts" | "end" | "start";
   sfx_id?: string | null;
+  image_rel_path?: string | null;
 }
 
 export interface AffiliateDraftSummary {
@@ -446,15 +474,37 @@ export interface AffiliateDraftSummary {
   warnings: { type: string; scene_id?: string; message: string }[];
 }
 
+export interface AffiliateReviewMediaItem {
+  id: string;
+  review_id: string;
+  author_name: string;
+  author_handle: string;
+  rating?: number | null;
+  review_text: string;
+  media_type: "video" | "image";
+  source_url: string;
+  poster_url: string;
+  local_path: string;
+  vault_video_id: string;
+  status: "remote" | "downloaded" | "failed";
+  selected_as_broll: boolean;
+  permission_noted: boolean;
+  error?: string;
+}
+
 export interface AffiliateProductDetail {
   product: AffiliateProduct;
   source: {
     product_id: string;
     product_name: string;
     confirmed_price_today: string;
+    shop_url?: string;
+    source_url?: string;
     threads_notes: string[];
     shop_facts: string[];
     shop_reviews: string[];
+    structured_reviews?: ShopReviewRecord[];
+    review_media?: AffiliateReviewMediaItem[];
   } | null;
   draft: AffiliateDraftSummary | null;
   vault: AffiliateVaultItem[];

@@ -9,7 +9,8 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 VaultStatus = Literal["pending", "contacted", "approved", "rejected", "self_shot"]
-SourceType = Literal["crawled", "self_shot"]
+SourceType = Literal["crawled", "self_shot", "shop_review"]
+MediaType = Literal["video", "image"]
 
 
 def now_iso() -> str:
@@ -37,6 +38,11 @@ class VaultVideoItem(BaseModel):
     permission_proof_path: str | None = None
     trim_ranges: list[tuple[float, float]] = Field(default_factory=list)
     mute_audio: bool = True
+    media_type: MediaType = "video"
+    review_id: str | None = None
+    review_text: str = ""
+    review_rating: int | None = None
+    selected_for_render: bool = True
 
 
 class VaultManifest(BaseModel):

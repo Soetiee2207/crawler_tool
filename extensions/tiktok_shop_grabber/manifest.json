@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "Affiliate Studio — TikTok Shop Grabber",
+  "version": "1.0.0",
+  "description": "Gom thông tin sản phẩm, đánh giá thật & link gốc ảnh/video review TikTok Shop (không dùng bot) gửi về Affiliate Studio local.",
+  "permissions": ["activeTab", "storage"],
+  "host_permissions": [
+    "https://*.tiktok.com/*",
+    "https://*.tiktokshop.com/*",
+    "http://127.0.0.1:8000/*",
+    "http://localhost:8000/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Affiliate Studio Grabber",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.tiktok.com/*",
+        "https://*.tiktokshop.com/*"
+      ],
+      "js": ["inject_main.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://*.tiktok.com/*",
+        "https://*.tiktokshop.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "world": "ISOLATED"
+    }
+  ]
+}

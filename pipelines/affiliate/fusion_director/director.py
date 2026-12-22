@@ -26,6 +26,7 @@ class AffiliateSceneDraft(BaseModel):
     meme_id: str | None = None
     meme_trigger: Literal["after_tts", "end", "start"] = "after_tts"
     sfx_id: str | None = None
+    image_rel_path: str | None = None
 
 
 class AffiliateAiPlan(BaseModel):

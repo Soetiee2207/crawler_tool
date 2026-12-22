@@ -6,10 +6,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import type { AffiliateDraftSummary, VoiceInfo } from "@/types";
+import type { AffiliateDraftSummary, AffiliateVaultItem, VoiceInfo } from "@/types";
 
 interface ScriptRenderStepProps {
   draftSummary: AffiliateDraftSummary | null;
+  reviewImages: AffiliateVaultItem[];
   extraNote: string;
   onExtraNoteChange: (v: string) => void;
   directing: boolean;
@@ -34,6 +35,7 @@ interface ScriptRenderStepProps {
 
 export function ScriptRenderStep({
   draftSummary,
+  reviewImages,
   extraNote,
   onExtraNoteChange,
   directing,
@@ -142,6 +144,38 @@ export function ScriptRenderStep({
                       />
                     </div>
                   </div>
+                  {reviewImages.length > 0 && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <label className="text-[11px] text-muted-foreground shrink-0">Ảnh đính kèm trên thẻ:</label>
+                      <NativeSelect
+                        value={sc.image_rel_path || ""}
+                        onChange={(e) => {
+                          const val = e.target.value || null;
+                          const scenes = draftSummary.draft.scenes.map((x) =>
+                            x.id === sc.id ? { ...x, image_rel_path: val } : x
+                          );
+                          onUpdateDraft({ ...draftSummary.draft, scenes });
+                        }}
+                        className="h-7 text-[11px] max-w-xs"
+                      >
+                        <option value="">Không đính kèm</option>
+                        {reviewImages.map((img) => {
+                          const rel = img.file_rel_path || `review_images/${img.video_id}.jpg`;
+                          return (
+                            <option key={img.video_id} value={rel}>
+                              {img.creator_handle || img.video_id} {img.status === "approved" ? "(đã duyệt)" : "(chờ duyệt)"}
+                            </option>
+                          );
+                        })}
+                      </NativeSelect>
+                      {sc.image_rel_path && (() => {
+                        const matched = reviewImages.find((img) => img.file_rel_path === sc.image_rel_path);
+                        return matched ? (
+                          <img src={matched.file_url} alt="" className="h-8 w-8 rounded object-cover border shrink-0" />
+                        ) : null;
+                      })()}
+                    </div>
+                  )}
                 </CardContent>
               </Card>
             ))}

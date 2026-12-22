@@ -30,6 +30,7 @@ class ProductPaths:
     manifest_json: Path
     reference_pending_dir: Path
     approved_broll_dir: Path
+    review_images_dir: Path
     proofs_dir: Path
     outputs_dir: Path
 
@@ -39,6 +40,7 @@ class ProductPaths:
             self.media_dir,
             self.reference_pending_dir,
             self.approved_broll_dir,
+            self.review_images_dir,
             self.proofs_dir,
             self.outputs_dir,
         ):
@@ -59,6 +61,7 @@ def get_product_paths(product_id: str, base_dir: Path | None = None) -> ProductP
         manifest_json=media_dir / "vault_manifest.json",
         reference_pending_dir=media_dir / "reference_pending",
         approved_broll_dir=media_dir / "approved_broll",
+        review_images_dir=media_dir / "review_images",
         proofs_dir=media_dir / "proofs",
         outputs_dir=root / "outputs",
     )

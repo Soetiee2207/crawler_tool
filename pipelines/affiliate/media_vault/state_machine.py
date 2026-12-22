@@ -83,7 +83,8 @@ def approve_video(
         if "approved" not in ALLOWED_TRANSITIONS.get(item.status, set()):
             raise ValueError(f"Không thể duyệt video từ trạng thái '{item.status}'")
 
-    _move_pair(paths, item, paths.approved_broll_dir, "approved_broll")
+    if item.media_type != "image":
+        _move_pair(paths, item, paths.approved_broll_dir, "approved_broll")
     if proof_src_path and proof_src_path.is_file():
         proof_dest = paths.proofs_dir / f"{video_id}_proof{proof_src_path.suffix.lower()}"
         shutil.copy2(str(proof_src_path), str(proof_dest))
@@ -114,7 +115,8 @@ def reject_video(
     if item.status == "self_shot":
         raise ValueError("Video self_shot không nằm trong luồng xin phép")
 
-    _move_pair(paths, item, paths.reference_pending_dir, "reference_pending")
+    if item.media_type != "image":
+        _move_pair(paths, item, paths.reference_pending_dir, "reference_pending")
     item.status = "rejected"
     item.rejected_at = now_iso()
     if reason.strip():
@@ -134,6 +136,21 @@ def update_trim_ranges(
     manifest = load_manifest(paths.manifest_json, paths.product_id)
     item = _find_item(manifest, video_id)
     item.trim_ranges = _normalize_trim_ranges(trim_ranges, item.duration)
+    save_manifest(manifest, paths.manifest_json)
+    return item
+
+
+def set_selected_for_render(
+    product_id: str,
+    video_id: str,
+    selected: bool,
+    *,
+    base_dir: Path | None = None,
+) -> VaultVideoItem:
+    paths = get_product_paths(product_id, base_dir=base_dir)
+    manifest = load_manifest(paths.manifest_json, paths.product_id)
+    item = _find_item(manifest, video_id)
+    item.selected_for_render = bool(selected)
     save_manifest(manifest, paths.manifest_json)
     return item
 

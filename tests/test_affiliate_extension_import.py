@@ -1,0 +1,309 @@
+"""Tests for Chrome Extension MV3 import endpoint, review media downloader, Vault & RenderSpec."""
+
+from __future__ import annotations
+
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from core.jobs import JobManager
+from pipelines.affiliate.fusion_director import AffiliateSceneDraft, AffiliateScriptDraft, save_draft
+from pipelines.affiliate.ingest import ExtensionImportPayload, load_product_source
+from pipelines.affiliate.media_vault import (
+    NoApprovedBrollError,
+    build_clips,
+    download_selected_review_media,
+    load_manifest,
+)
+from pipelines.affiliate.paths import get_product_paths
+from pipelines.affiliate.review import build_render_spec
+from pipelines.affiliate.router import create_router
+
+
+def _make_jpeg_bytes(size=(64, 64), color=(80, 160, 220)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", size, color).save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+class _FakeStreamResponse:
+    def __init__(self, data: bytes, content_type: str):
+        self._data = data
+        self.headers = {"content-type": content_type}
+
+    def raise_for_status(self):
+        return None
+
+    def iter_bytes(self, chunk_size=65536):
+        yield self._data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class _FakeHttpxClient:
+    def __init__(self, data: bytes, content_type: str):
+        self._data = data
+        self._content_type = content_type
+
+    def stream(self, method: str, url: str):
+        return _FakeStreamResponse(self._data, self._content_type)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class AffiliateExtensionImportTests(unittest.TestCase):
+    def _build_test_app(self, tmp_dir: Path) -> tuple[TestClient, JobManager]:
+        app = FastAPI()
+        jm = JobManager(db_path=tmp_dir / "jobs.db")
+        app.include_router(create_router(jobs=jm, base_dir=tmp_dir))
+        return TestClient(app), jm
+
+    def test_import_from_extension_creates_updates_and_dedupes(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            base = Path(tmp)
+            client, jm = self._build_test_app(base)
+            try:
+                payload = {
+                    "product_url": "https://shop.tiktok.com/view/product/172999888777",
+                    "product_name": "Quạt mini cầm tay pin 4000mAh",
+                    "confirmed_price_today": "149.000₫",
+                    "shop_facts": ["Pin 4000mAh", "Nặng 180g"],
+                    "reviews": [
+                        {
+                            "review_id": "r1",
+                            "author_name": "Minh Anh",
+                            "author_handle": "minhanh99",
+                            "rating": 5,
+                            "text": "Quạt mát cực kỳ, liên hệ 0912345678 nhé",
+                            "media": [
+                                {"type": "image", "url": "https://cdn.example.com/img1.jpg"},
+                                {
+                                    "type": "video",
+                                    "url": "https://cdn.example.com/vid1.mp4",
+                                    "poster_url": "https://cdn.example.com/p1.jpg",
+                                },
+                            ],
+                        }
+                    ],
+                }
+                r1 = client.post("/api/affiliate/import-from-extension", json=payload)
+                self.assertEqual(r1.status_code, 200, r1.text)
+                self.assertEqual(r1.headers.get("access-control-allow-origin"), "*")
+                d1 = r1.json()
+                self.assertTrue(d1["created"])
+                self.assertEqual(d1["review_count"], 1)
+                self.assertEqual(d1["media_count"], 2)
+                pid = d1["product_id"]
+
+                # Re-import same URL with duplicate review + 1 new review -> auto-matches existing product & dedupes
+                payload2 = {
+                    "product_url": "https://shop.tiktok.com/view/product/172999888777?source=share",
+                    "product_name": "Quạt mini cầm tay pin 4000mAh",
+                    "confirmed_price_today": "139.000₫",
+                    "shop_facts": ["Pin 4000mAh", "3 cấp gió"],
+                    "reviews": [
+                        payload["reviews"][0],
+                        {
+                            "review_id": "r2",
+                            "author_name": "Hoàng",
+                            "rating": 4,
+                            "text": "Mức 3 hơi ồn nhưng đáng tiền",
+                            "media": [
+                                {"type": "video", "url": "https://cdn.example.com/stream.m3u8"},
+                            ],
+                        },
+                    ],
+                }
+                r2 = client.post("/api/affiliate/import-from-extension", json=payload2)
+                self.assertEqual(r2.status_code, 200, r2.text)
+                d2 = r2.json()
+                self.assertFalse(d2["created"])
+                self.assertEqual(d2["product_id"], pid)
+                self.assertEqual(d2["confirmed_price_today"], "139.000₫")
+                self.assertEqual(d2["review_count"], 2)
+                self.assertEqual(d2["media_count"], 3)
+
+                src = load_product_source(pid, base_dir=base)
+                self.assertIsNotNone(src)
+                self.assertEqual(src.source_url, "https://shop.tiktok.com/view/product/172999888777?source=share")
+                # PII scrubbed from shop_reviews sent to AI, but author_name kept in review_media for permission contact
+                self.assertFalse(any("0912345678" in t for t in src.shop_reviews))
+                self.assertEqual(src.review_media[0].author_name, "Minh Anh")
+                self.assertEqual(src.review_media[0].author_handle, "@minhanh99")
+            finally:
+                jm.close()
+
+    def test_backward_compatible_legacy_product_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            paths = get_product_paths("sp_old", base_dir=base)
+            paths.ensure_dirs()
+            paths.source_json.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "1.0",
+                        "product_id": "sp_old",
+                        "product_name": "SP cũ",
+                        "confirmed_price_today": "99k",
+                        "threads_notes": ["note"],
+                        "shop_facts": ["fact"],
+                        "shop_reviews": ["rev"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            src = load_product_source("sp_old", base_dir=base)
+            self.assertIsNotNone(src)
+            self.assertEqual(src.source_url, "")
+            self.assertEqual(src.review_media, [])
+
+    def test_download_review_media_image_mp4_hls_and_build_render_spec(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            base = Path(tmp)
+            client, jm = self._build_test_app(base)
+            try:
+                resp = client.post(
+                    "/api/affiliate/import-from-extension",
+                    json={
+                        "product_id": "sp_ext_dl",
+                        "product_url": "https://shop.tiktok.com/view/product/999000111",
+                        "product_name": "Máy xay mini",
+                        "confirmed_price_today": "179k",
+                        "reviews": [
+                            {
+                                "review_id": "r1",
+                                "author_name": "Lan",
+                                "author_handle": "@lan_shop",
+                                "rating": 5,
+                                "text": "Xay sinh tố rất mịn",
+                                "media": [
+                                    {"type": "image", "url": "https://cdn.example.com/a.jpg"},
+                                    {"type": "video", "url": "https://cdn.example.com/b.mp4"},
+                                    {"type": "video", "url": "https://cdn.example.com/c.m3u8"},
+                                ],
+                            }
+                        ],
+                    },
+                )
+                self.assertEqual(resp.status_code, 200)
+                src = load_product_source("sp_ext_dl", base_dir=base)
+                img_id = next(m.id for m in src.review_media if m.source_url.endswith("a.jpg"))
+                mp4_id = next(m.id for m in src.review_media if m.source_url.endswith("b.mp4"))
+                hls_id = next(m.id for m in src.review_media if m.source_url.endswith("c.m3u8"))
+
+                jpg_bytes = _make_jpeg_bytes()
+                fake_mp4 = b"\x00\x00\x00\x18ftypmp42" + (b"0" * 2048)
+
+                def _client_factory(*args, **kwargs):
+                    # Choose payload based on mocked URL via side_effect wrapper below
+                    return _FakeHttpxClient(jpg_bytes, "image/jpeg")
+
+                # 1) Image
+                with mock.patch(
+                    "pipelines.affiliate.media_vault.review_media_downloader.httpx.Client",
+                    side_effect=_client_factory,
+                ):
+                    r_img = download_selected_review_media(
+                        "sp_ext_dl", [img_id], select_as_broll=False, base_dir=base
+                    )
+                self.assertEqual(len(r_img["downloaded"]), 1)
+                self.assertEqual(len(r_img["failed"]), 0)
+
+                # 2) Direct MP4 + auto-promote to approved_broll/
+                with mock.patch(
+                    "pipelines.affiliate.media_vault.review_media_downloader.httpx.Client",
+                    return_value=_FakeHttpxClient(fake_mp4, "video/mp4"),
+                ), mock.patch(
+                    "pipelines.affiliate.media_vault.review_media_downloader.media.probe",
+                    return_value={"duration": 5.5, "width": 720, "height": 1280},
+                ), mock.patch(
+                    "pipelines.affiliate.media_vault.review_media_downloader.media.extract_frame",
+                    side_effect=lambda s, t, d: Path(d).write_bytes(b"jpg"),
+                ):
+                    r_mp4 = download_selected_review_media(
+                        "sp_ext_dl", [mp4_id], select_as_broll=True, permission_noted=True, base_dir=base
+                    )
+                self.assertEqual(len(r_mp4["downloaded"]), 1)
+
+                # 3) HLS .m3u8 via FFmpeg + auto-promote to approved_broll/
+                def _fake_ffmpeg(cmd, **kwargs):
+                    Path(cmd[-1]).write_bytes(b"\x00\x00\x00\x18ftypisom" + (b"2" * 2048))
+                    return mock.MagicMock(returncode=0, stderr="")
+
+                with mock.patch(
+                    "pipelines.affiliate.media_vault.review_media_downloader.subprocess.run",
+                    side_effect=_fake_ffmpeg,
+                ) as ff_mock, mock.patch(
+                    "pipelines.affiliate.media_vault.review_media_downloader.media.probe",
+                    return_value={"duration": 7.0, "width": 1080, "height": 1920},
+                ), mock.patch(
+                    "pipelines.affiliate.media_vault.review_media_downloader.media.extract_frame",
+                    side_effect=lambda s, t, d: Path(d).write_bytes(b"jpg"),
+                ):
+                    r_hls = download_selected_review_media(
+                        "sp_ext_dl", [hls_id], select_as_broll=True, base_dir=base
+                    )
+                self.assertTrue(ff_mock.called)
+                self.assertEqual(len(r_hls["downloaded"]), 1)
+
+                # Verify review_media statuses updated + Vault populated
+                src_after = load_product_source("sp_ext_dl", base_dir=base)
+                self.assertTrue(all(m.status == "downloaded" for m in src_after.review_media))
+                clips = build_clips("sp_ext_dl", base_dir=base)
+                self.assertEqual(len(clips), 2)
+
+                # Verify PATCH review-media toggles selected_as_broll synced with Vault
+                pr = client.patch(
+                    f"/api/affiliate/products/sp_ext_dl/review-media/{mp4_id}",
+                    json={"selected_as_broll": False},
+                )
+                self.assertEqual(pr.status_code, 200)
+                self.assertEqual(len(build_clips("sp_ext_dl", base_dir=base)), 1)
+
+                # Build RenderSpec using remaining selected video + attached review image
+                img_rel = next(m.local_path for m in src_after.review_media if m.id == img_id)
+                save_draft(
+                    AffiliateScriptDraft(
+                        product_id="sp_ext_dl",
+                        product_name="Máy xay mini",
+                        confirmed_price_today="179k",
+                        title="Review máy xay",
+                        scenes=[
+                            AffiliateSceneDraft(
+                                id="s1",
+                                beat="hook",
+                                label="Review thật",
+                                display_text="Đừng mua máy xay mini nếu chưa xem clip này.",
+                                tts_text="Đừng mua máy xay mini nếu chưa xem clip này.",
+                                image_rel_path=img_rel,
+                            )
+                        ],
+                    ),
+                    base_dir=base,
+                )
+                spec = build_render_spec("sp_ext_dl", base_dir=base)
+                self.assertEqual(spec.background.type, "clip_sequence")
+                self.assertEqual(len(spec.background.clips), 1)
+                self.assertIsNotNone(spec.segments[0].image_path)
+                self.assertFalse(spec.anti_dup.allow_hflip)
+            finally:
+                jm.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

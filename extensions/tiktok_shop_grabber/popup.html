@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <title>Affiliate Studio Grabber</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <h1>
+      <span>TikTok Shop Grabber</span>
+      <span class="badge">MV3</span>
+    </h1>
+
+    <div class="card">
+      <div class="prod-name" id="prodName">Đang đọc tab hiện tại...</div>
+      <div class="price" id="prodPrice">Chưa bắt được giá</div>
+      <div class="stats">
+        <div class="stat-box">
+          <div class="stat-num" id="cntReviews">0</div>
+          <div class="stat-lbl">Review</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-num" id="cntVideos">0</div>
+          <div class="stat-lbl">Video</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-num" id="cntImages">0</div>
+          <div class="stat-lbl">Ảnh</div>
+        </div>
+      </div>
+    </div>
+
+    <label for="targetProduct">Đích nhập trong Affiliate Studio</label>
+    <select id="targetProduct">
+      <option value="">Tự tạo mới / Tự khớp theo URL</option>
+    </select>
+
+    <div id="customIdWrap">
+      <label for="customProductId">Mã sản phẩm tùy chọn (bỏ trống để tự tạo)</label>
+      <input type="text" id="customProductId" placeholder="VD: quat_mini_01" />
+    </div>
+
+    <div class="btn-row">
+      <button class="ghost" id="btnRefresh" title="Quét lại tab">Làm mới</button>
+      <button class="primary" id="btnSend">Gửi sang Affiliate Studio</button>
+    </div>
+
+    <div class="status" id="statusBox"></div>
+    <script src="popup.js"></script>
+  </body>
+</html>

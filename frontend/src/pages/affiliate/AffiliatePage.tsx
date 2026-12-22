@@ -42,12 +42,15 @@ export function AffiliatePage({ voices, defaultVoice, onRenderStarted }: Affilia
   const [detail, setDetail] = useState<AffiliateProductDetail | null>(null);
   const [step, setStep] = useState<StepKey>("ingest");
 
+  const [sourceUrl, setSourceUrl] = useState("");
   const [threadsRaw, setThreadsRaw] = useState("");
   const [shopRaw, setShopRaw] = useState("");
   const [reviewsRaw, setReviewsRaw] = useState("");
   const [priceToday, setPriceToday] = useState("");
 
   const [downloading, setDownloading] = useState(false);
+  const [downloadingReviewMedia, setDownloadingReviewMedia] = useState(false);
+  const [downloadStatus, setDownloadStatus] = useState("");
   const [uploadingSelf, setUploadingSelf] = useState(false);
   const [approveTarget, setApproveTarget] = useState<AffiliateVaultItem | null>(null);
   const [approveNote, setApproveNote] = useState("");
@@ -81,6 +84,7 @@ export function AffiliatePage({ voices, defaultVoice, onRenderStarted }: Affilia
     try {
       const d = await api.affGetProduct(pid);
       setDetail(d);
+      setSourceUrl(d.source?.source_url || d.source?.shop_url || "");
       setPriceToday(d.product.confirmed_price_today || d.source?.confirmed_price_today || "");
       setThreadsRaw(d.source?.threads_notes.join("\n") || "");
       setShopRaw(d.source?.shop_facts.join("\n") || "");
@@ -147,7 +151,7 @@ export function AffiliatePage({ voices, defaultVoice, onRenderStarted }: Affilia
     try {
       const { snippet } = await api.affGetBookmarklet();
       await navigator.clipboard.writeText(snippet);
-      toast.success("Đã copy Bookmarklet");
+      toast.success("Đã copy Bookmarklet (dự phòng)");
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -164,6 +168,53 @@ export function AffiliatePage({ voices, defaultVoice, onRenderStarted }: Affilia
       toast.error((e as Error).message);
     } finally {
       setDownloading(false);
+    }
+  }
+
+  async function handleDownloadReviewMedia(mediaIds: string[], selectAsBroll: boolean, permissionNoted: boolean) {
+    if (!selectedPid || mediaIds.length === 0) return;
+    setDownloadingReviewMedia(true);
+    setDownloadStatus("Đang đưa tác vụ tải media review vào hàng đợi...");
+    try {
+      const job = await api.affDownloadReviewMedia(selectedPid, {
+        media_ids: mediaIds,
+        select_as_broll: selectAsBroll,
+        permission_noted: permissionNoted,
+      });
+      onRenderStarted();
+      let done = false;
+      for (let i = 0; i < 150 && !done; i++) {
+        await new Promise((r) => setTimeout(r, 1500));
+        const list = await api.getJobs();
+        const cur = list.find((j) => j.id === job.id);
+        if (!cur) break;
+        const lastLog = cur.log?.[cur.log.length - 1]?.[1];
+        if (lastLog) setDownloadStatus(lastLog);
+        if (cur.status === "done") {
+          done = true;
+          await loadDetail(selectedPid);
+          await loadProducts();
+          toast.success(lastLog || "Đã tải xong media review vào Kho B-roll");
+        } else if (cur.status === "failed" || cur.status === "error" || cur.status === "cancelled") {
+          done = true;
+          toast.error(cur.error || "Tải media review thất bại");
+        }
+      }
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setDownloadingReviewMedia(false);
+      setDownloadStatus("");
+    }
+  }
+
+  async function handleToggleVaultSelect(vid: string, selected: boolean) {
+    if (!selectedPid) return;
+    try {
+      await api.affToggleVaultSelect(selectedPid, vid, selected);
+      await loadDetail(selectedPid);
+    } catch (e) {
+      toast.error((e as Error).message);
     }
   }
 
@@ -274,7 +325,15 @@ export function AffiliatePage({ voices, defaultVoice, onRenderStarted }: Affilia
   }
 
   const vault = detail?.vault || [];
-  const approvedCount = vault.filter((v) => v.status === "approved" || v.status === "self_shot").length;
+  const reviewMedia = detail?.source?.review_media || [];
+  const reviewCount = detail?.source?.shop_reviews?.length || 0;
+  const reviewImages = vault.filter((v) => v.media_type === "image");
+  const approvedCount = vault.filter(
+    (v) =>
+      (v.media_type ?? "video") === "video" &&
+      (v.status === "approved" || v.status === "self_shot") &&
+      v.selected_for_render !== false
+  ).length;
   const draftSummary = detail?.draft || null;
   const step1Done = priceToday.trim().length > 0;
   const step2Done = approvedCount > 0;
@@ -330,6 +389,9 @@ export function AffiliatePage({ voices, defaultVoice, onRenderStarted }: Affilia
 
             {step === "ingest" && (
               <IngestStep
+                sourceUrl={sourceUrl}
+                reviewCount={reviewCount}
+                reviewMediaCount={reviewMedia.length}
                 priceToday={priceToday}
                 onPriceChange={setPriceToday}
                 threadsRaw={threadsRaw}
@@ -345,10 +407,15 @@ export function AffiliatePage({ voices, defaultVoice, onRenderStarted }: Affilia
 
             {step === "vault" && (
               <VaultStep
+                productId={selectedPid}
                 vault={vault}
+                reviewMedia={reviewMedia}
                 downloading={downloading}
+                downloadingReviewMedia={downloadingReviewMedia}
+                downloadStatus={downloadStatus}
                 uploadingSelf={uploadingSelf}
                 onDownload={handleVaultDownload}
+                onDownloadReviewMedia={handleDownloadReviewMedia}
                 onUploadSelfShot={handleUploadSelfShot}
                 onCopyDm={handleCopyDm}
                 onMarkContacted={(vid) => api.affVaultContacted(selectedPid, vid).then(() => loadDetail(selectedPid))}
@@ -358,12 +425,14 @@ export function AffiliatePage({ voices, defaultVoice, onRenderStarted }: Affilia
                   setApproveTrim(formatTrimInput(v.trim_ranges) || `0.5-${Math.min(3.5, v.duration || 3.5)}`);
                 }}
                 onReject={(vid) => api.affVaultReject(selectedPid, vid).then(() => loadDetail(selectedPid))}
+                onToggleSelect={handleToggleVaultSelect}
               />
             )}
 
             {step === "fusion" && (
               <ScriptRenderStep
                 draftSummary={draftSummary}
+                reviewImages={reviewImages}
                 extraNote={extraNote}
                 onExtraNoteChange={setExtraNote}
                 directing={directing}
