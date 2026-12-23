@@ -273,6 +273,7 @@ export default function App() {
             <AffiliatePage
               voices={voices}
               defaultVoice={config?.default_voice || config?.resolved_default_voice || voices[0]?.id || ""}
+              defaultWatermark={config?.watermark_text || ""}
               music={materials?.music || []}
               sfxAssets={catalog?.sfx || []}
               onRenderStarted={() => refreshJobs()}

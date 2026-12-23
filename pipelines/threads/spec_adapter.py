@@ -22,6 +22,7 @@ from core.spec import (
     RenderSpec,
     Segment,
     SfxItem,
+    SubtitleStyle,
     TextItem,
 )
 from core.timeline import SILENT_SEGMENT, Timeline
@@ -55,6 +56,7 @@ class Project(BaseModel):
     keep_posts: bool = False
     publish_at: str | None = None
     card_layout_preset: CardLayoutPreset = "center"
+    subtitle_style: SubtitleStyle | None = None
     overlays: list[OverlayItem] = []
     caption: str = ""
     hashtags: list[str] = Field(default_factory=list)
@@ -80,6 +82,7 @@ def project_to_spec(project: Project) -> RenderSpec:
         music=project.music,
         background=RandomLoopBackground(path=project.background.path, start=project.background.start),
         card_layout_preset=project.card_layout_preset,
+        subtitle_style=project.subtitle_style,
         overlays=project.overlays,
         voice=project.voice,
         precision=project.precision,

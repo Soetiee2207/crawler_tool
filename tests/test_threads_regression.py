@@ -28,6 +28,29 @@ class ThreadsRegressionSmokeTests(unittest.TestCase):
         self.assertEqual(spec.schema_version, "1.0")
         self.assertEqual(spec.background.type, "random_loop")
         self.assertEqual(spec.card_layout_preset, "center")
+        self.assertFalse(spec.auto_ducking)
+
+        # Verify optional subtitle_style & overlays pass through project_to_spec cleanly
+        from core.spec import OverlayItem, SubtitleStyle
+
+        proj.card_layout_preset = "visual_subtitle"
+        proj.subtitle_style = SubtitleStyle(font_size=46, text_color="#FFE066", bg_alpha=0.72, y_pct=0.69)
+        proj.overlays = [
+            OverlayItem(
+                id="ov1",
+                type="badge",
+                position="bottom-left",
+                anchor_seg=proj.segments[-1].id,
+                y_pct=0.77,
+                text="Follow kênh nhé",
+            )
+        ]
+        spec2 = project_to_spec(proj)
+        self.assertEqual(spec2.card_layout_preset, "visual_subtitle")
+        self.assertIsNotNone(spec2.subtitle_style)
+        self.assertEqual(spec2.subtitle_style.font_size, 46)
+        self.assertEqual(len(spec2.overlays), 1)
+        self.assertEqual(spec2.overlays[0].anchor_seg, proj.segments[-1].id)
         self.assertEqual(spec.overlays, [])
         self.assertEqual(spec.theme, "light")
 

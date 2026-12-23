@@ -501,6 +501,113 @@ class AffiliateExtensionImportTests(unittest.TestCase):
             self.assertEqual(len(spec.music), 1)
             self.assertAlmostEqual(spec.music[0].volume, 0.24)
 
+    def test_mini_editor_fields_map_to_render_spec_and_cards(self):
+        from core import cards
+        from pipelines.affiliate.fusion_director import (
+            AffiliateExtraText,
+            AffiliateSubtitleStyle,
+        )
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            base = Path(tmp)
+            paths = get_product_paths("sp_editor", base_dir=base)
+            paths.ensure_dirs()
+            (paths.review_images_dir / "img1.jpg").write_bytes(_make_jpeg_bytes(size=(900, 900)))
+
+            draft = AffiliateScriptDraft(
+                product_id="sp_editor",
+                product_name="Máy sấy tóc ion âm",
+                confirmed_price_today="249k",
+                title="Review máy sấy tóc",
+                sfx_volume=0.55,
+                gap=0.40,
+                watermark_override="@myshop",
+                cta_text="Chốt ngay 249k",
+                cta_bg_color="#EF4444EE",
+                cta_text_color="#FFFFFF",
+                cta_position="bottom-center",
+                cta_y_pct=0.79,
+                subtitle_style=AffiliateSubtitleStyle(
+                    font_size=48,
+                    text_color="#FFE066",
+                    bg_color="#111111",
+                    bg_alpha=0.78,
+                    y_pct=0.70,
+                    show_badge=True,
+                    badge_bg_color="#EF4444CC",
+                    badge_text_color="#FFFFFF",
+                    badge_y_pct=0.13,
+                ),
+                extra_texts=[
+                    AffiliateExtraText(
+                        id="tx1",
+                        scene_id="s1",
+                        text="Test thật 1 tuần",
+                        position="top-center",
+                        y_pct=0.22,
+                    )
+                ],
+                scenes=[
+                    AffiliateSceneDraft(
+                        id="s1",
+                        beat="hook",
+                        label="Test thực tế",
+                        display_text="Sấy nhanh khô, không xơ tóc.",
+                        tts_text="Sấy nhanh khô, không xơ tóc.",
+                        voice_override="custom_voice_a",
+                        zoom_end=1.14,
+                        blur_bg=False,
+                        fg_width_frac=0.90,
+                    ),
+                    AffiliateSceneDraft(
+                        id="s2",
+                        beat="cta",
+                        label="Giá 249k",
+                        display_text="Xem ngay giỏ hàng góc trái.",
+                        tts_text="Xem ngay giỏ hàng góc trái.",
+                    ),
+                ],
+            )
+            save_draft(draft, base_dir=base)
+            spec = build_render_spec("sp_editor", base_dir=base)
+
+            # Verify subtitle_style, watermark, gap, CTA styling, extra text overlay, voice_override & Ken Burns
+            self.assertIsNotNone(spec.subtitle_style)
+            self.assertEqual(spec.subtitle_style.font_size, 48)
+            self.assertEqual(spec.subtitle_style.text_color, "#FFE066")
+            self.assertAlmostEqual(spec.subtitle_style.bg_alpha, 0.78)
+            self.assertAlmostEqual(spec.subtitle_style.badge_y_pct, 0.13)
+            self.assertEqual(spec.watermark, "@myshop")
+            self.assertAlmostEqual(spec.gap, 0.40)
+            self.assertEqual(spec.segments[0].voice, "custom_voice_a")
+
+            sl0 = spec.background.slides[0]
+            self.assertAlmostEqual(sl0.zoom_end, 1.14)
+            self.assertFalse(sl0.blur_bg)
+            self.assertAlmostEqual(sl0.fg_width_frac, 0.90)
+
+            self.assertEqual(len(spec.overlays), 2)
+            cta_ov = spec.overlays[0]
+            self.assertEqual(cta_ov.bg_color, "#EF4444EE")
+            self.assertEqual(cta_ov.position, "bottom-center")
+            self.assertAlmostEqual(cta_ov.y_pct, 0.79)
+            self.assertEqual(cta_ov.anchor_seg, spec.segments[-1].id)
+            extra_ov = spec.overlays[1]
+            self.assertEqual(extra_ov.text, "Test thật 1 tuần")
+            self.assertEqual(extra_ov.anchor_seg, spec.segments[0].id)
+
+            # Verify Pillow helpers render cleanly with custom style & 90% fg width
+            sub = cards.render_clean_subtitle(
+                "Sấy nhanh khô, không xơ tóc.",
+                font_size=48,
+                text_color="#FFE066",
+                bg_color="#111111",
+                bg_alpha=200,
+            )
+            self.assertGreater(sub.width, 100)
+            slide = cards.compose_product_slide(paths.review_images_dir / "img1.jpg", blur_bg=False, fg_width_frac=0.90)
+            self.assertEqual(slide.size, (1080, 1920))
+
 
 if __name__ == "__main__":
     unittest.main()

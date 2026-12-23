@@ -129,6 +129,14 @@ export const affiliateApi = {
       method: "PUT",
       json: draft,
     }),
+  affPreflight: (pid: string, card_layout_preset: string, voice?: string) =>
+    request<{ predicted_total_duration: number; warnings: { message: string }[]; geometry?: { overlaps?: unknown[] } }>(
+      `/api/affiliate/products/${encodeURIComponent(pid)}/preflight`,
+      {
+        method: "POST",
+        json: voice ? { card_layout_preset, voice } : { card_layout_preset },
+      }
+    ),
   affPreview: (pid: string, card_layout_preset: string, voice?: string) =>
     request<{ url: string; duration: number }>(`/api/affiliate/products/${encodeURIComponent(pid)}/preview`, {
       method: "POST",

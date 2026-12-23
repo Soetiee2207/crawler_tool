@@ -22,6 +22,7 @@ from core.spec import (
     RenderSpec,
     Segment,
     SfxItem,
+    SubtitleStyle,
 )
 from core.validator import preflight_check
 from ..fusion_director import AffiliateScriptDraft, load_draft
@@ -117,9 +118,9 @@ def build_render_spec(
                     path=str(chosen_img),
                     duration=est_dur,
                     zoom_start=1.0,
-                    zoom_end=1.08,
-                    blur_bg=True,
-                    fg_width_frac=0.80,
+                    zoom_end=float(sc.zoom_end),
+                    blur_bg=bool(sc.blur_bg),
+                    fg_width_frac=float(sc.fg_width_frac),
                 )
             )
         background_spec = ImageSlideshowBackground(type="image_slideshow", slides=slides)
@@ -146,7 +147,11 @@ def build_render_spec(
         clean_disp = sanitizer.sanitize_display_text(sc.display_text)
         read_txt = sc.tts_text.strip() or tts.normalize_for_speech(clean_disp)
         role_cfg = voice_by_role.get(sc.voice_role)
-        seg_voice = voice or (role_cfg.voice_id if role_cfg and role_cfg.voice_id else default_voice)
+        seg_voice = (
+            (sc.voice_override or "").strip()
+            or (voice or "").strip()
+            or (role_cfg.voice_id if role_cfg and role_cfg.voice_id else default_voice)
+        )
 
         resolved_image_path: str | None = None
         if sc.image_rel_path:
@@ -199,7 +204,7 @@ def build_render_spec(
                 )
             )
 
-        if sc.sfx_id and sc.sfx_id in sfx_by_id:
+        if sc.sfx_id and sc.sfx_id in sfx_by_id and float(active_draft.sfx_volume) > 0:
             s_asset = sfx_by_id[sc.sfx_id]
             if s_asset.category == "transition":
                 sfx_items.append(
@@ -208,7 +213,7 @@ def build_render_spec(
                         anchor=Anchor(seg=split_segs[0].id, offset=0.0, edge="start"),
                         category="transition",
                         duration=0.28,
-                        volume=0.28,
+                        volume=float(active_draft.sfx_volume),
                     )
                 )
             elif not is_visual_first and not meme_has_audio:
@@ -217,7 +222,7 @@ def build_render_spec(
                         path=s_asset.file_path,
                         anchor=Anchor(seg=anchor_seg.id, offset=0.0, edge="end"),
                         category="reaction",
-                        volume=0.80,
+                        volume=min(1.0, max(0.2, float(active_draft.sfx_volume))),
                     )
                 )
 
@@ -247,16 +252,48 @@ def build_render_spec(
         OverlayItem(
             id="aff_price_badge",
             type="cta_banner",
-            position="bottom-left",
+            position=active_draft.cta_position,
             start=0.0,
             end=None,
             anchor_seg=cta_anchor_seg,
-            y_pct=0.77,
+            y_pct=float(active_draft.cta_y_pct),
             text=cta_text,
-            bg_color="#F59E0BE8",
-            text_color="#111111",
+            bg_color=active_draft.cta_bg_color,
+            text_color=active_draft.cta_text_color,
         )
     ]
+    for et in active_draft.extra_texts:
+        txt = (et.text or "").strip()
+        if not txt:
+            continue
+        anchor_id = scene_last_seg.get(et.scene_id)
+        if not anchor_id:
+            continue
+        overlays.append(
+            OverlayItem(
+                id=f"aff_txt_{et.id}",
+                type="badge",
+                position=et.position,
+                start=0.0,
+                end=None,
+                anchor_seg=anchor_id,
+                y_pct=et.y_pct,
+                text=txt,
+                bg_color=et.bg_color,
+                text_color=et.text_color,
+            )
+        )
+
+    eff_subtitle_style = (
+        SubtitleStyle(**active_draft.subtitle_style.model_dump())
+        if active_draft.subtitle_style is not None
+        else None
+    )
+    eff_watermark = (
+        active_draft.watermark_override
+        if active_draft.watermark_override is not None
+        else cfg.watermark_text
+    )
 
     return RenderSpec(
         schema_version="1.0",
@@ -268,18 +305,19 @@ def build_render_spec(
         music=music_items,
         background=background_spec,
         card_layout_preset=card_layout_preset,
+        subtitle_style=eff_subtitle_style,
         overlays=overlays,
         voice=default_voice,
         precision="fp32",
         speed=eff_speed,
-        gap=0.25,
+        gap=float(active_draft.gap),
         theme=cfg.default_theme,
         auto_ducking=bool(active_draft.auto_ducking),
         lock_meme_duration=True,
         wait_for_memes=True,
         hide_card_during_meme=False,
         mute_meme_audio_during_tts=True,
-        watermark=cfg.watermark_text,
+        watermark=eff_watermark,
         anti_dup=anti_dup_cfg,
     )
 

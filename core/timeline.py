@@ -77,14 +77,26 @@ def placed_card(
     theme: str,
     preset: CardLayoutPreset = "center",
     data_root: Path | None = None,
+    subtitle_style=None,
 ) -> tuple[Image.Image, tuple[int, int]]:
     if preset == "visual_subtitle":
         clean_text = sanitizer.sanitize_display_text(seg.display_text)
-        img = cards.render_clean_subtitle(clean_text)
-        # Safe lower subtitle zone: y ≈ 64–74% (above bottom 22% platform description/cart bar)
-        zone_top = int(round(H * 0.64))
-        zone_bottom = int(round(H * 0.74))
-        y = max(zone_top, min(zone_bottom - img.height, (zone_top + zone_bottom - img.height) // 2))
+        if subtitle_style is not None:
+            img = cards.render_clean_subtitle(
+                clean_text,
+                font_size=subtitle_style.font_size,
+                text_color=subtitle_style.text_color,
+                bg_color=subtitle_style.bg_color,
+                bg_alpha=int(round(subtitle_style.bg_alpha * 255)),
+            )
+            center_y = int(round(H * subtitle_style.y_pct))
+            y = max(int(H * 0.45), min(int(H * 0.84) - img.height, center_y - img.height // 2))
+        else:
+            img = cards.render_clean_subtitle(clean_text)
+            # Safe lower subtitle zone: y ≈ 64–74% (above bottom 22% platform description/cart bar)
+            zone_top = int(round(H * 0.64))
+            zone_bottom = int(round(H * 0.74))
+            y = max(zone_top, min(zone_bottom - img.height, (zone_top + zone_bottom - img.height) // 2))
         x = (W - img.width) // 2
         return img, (x, y)
     img = card_image(seg, theme, data_root=data_root)

@@ -1,26 +1,31 @@
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Check,
   Copy,
   Eye,
   Film,
   Loader2,
-  Music,
+  Merge,
   Plus,
+  Redo2,
   Save,
+  Scissors,
   ShieldAlert,
   Sparkles,
   Trash2,
+  Undo2,
 } from "lucide-react";
-import { CaptionHashtagsBox } from "@/components/shared/CaptionHashtagsBox";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
+import { useDebouncedSave } from "@/hooks/useDebouncedCallback";
+import { useUndoStack } from "@/hooks/useUndoStack";
+import { api, materialFileUrl } from "@/lib/api";
 import type {
   AffiliateDraftSummary,
   AffiliateSceneDraft,
@@ -29,7 +34,9 @@ import type {
   SfxAsset,
   VoiceInfo,
 } from "@/types";
+import { AffiliateInspector } from "./AffiliateInspector";
 import { AffiliatePhonePreview } from "./AffiliatePhonePreview";
+import { AffiliateTimeline, type SceneSpan } from "./AffiliateTimeline";
 
 type LayoutPreset = "visual_subtitle" | "top_compact" | "center" | "bottom_compact";
 
@@ -47,6 +54,7 @@ interface ScriptRenderStepProps {
   voices: VoiceInfo[];
   voice: string;
   defaultVoice: string;
+  defaultWatermark?: string;
   onVoiceChange: (v: string) => void;
   approvedCount: number;
   priceToday: string;
@@ -60,31 +68,55 @@ interface ScriptRenderStepProps {
   onRender: () => void;
 }
 
-const SPEED_PRESETS = [0.95, 1.0, 1.06, 1.12, 1.2];
-
 function countWords(text: string): number {
   return (text || "").trim().split(/\s+/).filter(Boolean).length;
 }
 
-function estimateSceneSeconds(sc: AffiliateSceneDraft, speed: number): number {
-  const words = Math.max(2, countWords(sc.tts_text || sc.display_text));
-  return Math.round((words / (3.0 * Math.max(0.85, speed)) + 0.35) * 10) / 10;
+function makeSceneId(): string {
+  return `sc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
-function makeBlankScene(afterBeat: AffiliateSceneDraft["beat"]): AffiliateSceneDraft {
-  const id = `sc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+function makeBlankScene(): AffiliateSceneDraft {
   return {
-    id,
-    beat: afterBeat === "cta" ? "fact" : "fact",
+    id: makeSceneId(),
+    beat: "fact",
     label: "Điểm nổi bật",
     display_text: "Nội dung phụ đề ngắn gọn...",
     tts_text: "Nội dung phụ đề ngắn gọn.",
     voice_role: "narrator",
+    voice_override: null,
     meme_id: null,
     meme_trigger: "after_tts",
     sfx_id: null,
     image_rel_path: null,
+    zoom_end: 1.08,
+    blur_bg: true,
+    fg_width_frac: 0.8,
   };
+}
+
+function splitTextInHalf(text: string): [string, string] {
+  const clean = (text || "").trim();
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length < 4) return [clean, clean];
+  // Prefer splitting near sentence/comma boundary around the midpoint
+  const midChar = Math.floor(clean.length / 2);
+  let bestIdx = -1;
+  let bestDist = Infinity;
+  for (let i = 0; i < clean.length; i++) {
+    if (/[.,;!?…]/.test(clean[i])) {
+      const dist = Math.abs(i - midChar);
+      if (dist < bestDist && i > clean.length * 0.2 && i < clean.length * 0.8) {
+        bestDist = dist;
+        bestIdx = i + 1;
+      }
+    }
+  }
+  if (bestIdx > 0) {
+    return [clean.slice(0, bestIdx).trim(), clean.slice(bestIdx).trim()];
+  }
+  const mid = Math.ceil(words.length / 2);
+  return [words.slice(0, mid).join(" "), words.slice(mid).join(" ")];
 }
 
 export function ScriptRenderStep({
@@ -101,6 +133,7 @@ export function ScriptRenderStep({
   voices,
   voice,
   defaultVoice,
+  defaultWatermark = "",
   onVoiceChange,
   approvedCount,
   priceToday,
@@ -114,592 +147,696 @@ export function ScriptRenderStep({
   onRender,
 }: ScriptRenderStepProps) {
   const [activeSceneIdx, setActiveSceneIdx] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [ttsCache, setTtsCache] = useState<Record<string, { url: string; dur: number }>>({});
+  const [testingTts, setTestingTts] = useState(false);
+  const [preflightInfo, setPreflightInfo] = useState<string | null>(null);
 
-  const hasBgReady = approvedCount > 0 || reviewImages.length > 0;
-  const canRender = hasBgReady && priceToday.trim().length > 0 && !!draftSummary;
+  const undoStack = useUndoStack<AffiliateDraftSummary["draft"]>();
+  const { saveState, scheduleSave, flushSave } = useDebouncedSave<AffiliateDraftSummary["draft"]>(
+    (d) => api.affSaveDraft(d.product_id, d),
+    900
+  );
 
-  const femaleVoices = voices.filter((v) => /female|nữ|nu/i.test(v.gender || ""));
-  const maleVoices = voices.filter((v) => /male|nam/i.test(v.gender || "") && !/female/i.test(v.gender || ""));
-  const otherVoices = voices.filter((v) => !femaleVoices.includes(v) && !maleVoices.includes(v));
-  const transitionSfx = sfxAssets.filter((s) => s.category === "transition" || !s.category);
+  const bgmAudioRef = useRef<HTMLAudioElement | null>(null);
+  const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
+  const auditionAudioRef = useRef<HTMLAudioElement | null>(null);
+  const lastPlayedSceneRef = useRef<string | null>(null);
 
   const draft = draftSummary?.draft;
   const scenes = draft?.scenes || [];
-  const bgmVolume = draft?.bgm_volume ?? 0.16;
-  const autoDucking = draft?.auto_ducking ?? false;
   const speed = draft?.speed ?? 1.06;
+  const gap = draft?.gap ?? 0.25;
+  const bgmVolume = draft?.bgm_volume ?? 0.16;
+  const sfxVolume = draft?.sfx_volume ?? 0.28;
 
+  // Reset undo history when switching products
+  useEffect(() => {
+    undoStack.clear();
+    setActiveSceneIdx(0);
+    setPlaying(false);
+    setCurrentTime(0);
+    setPreflightInfo(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft?.product_id]);
+
+  // Compute exact/estimated timeline spans
+  const { spans, totalDuration } = useMemo(() => {
+    let cursor = 0;
+    const out: SceneSpan[] = [];
+    scenes.forEach((sc, idx) => {
+      const effectiveVoice = (sc.voice_override || "").trim() || voice || defaultVoice;
+      const cacheKey = `${effectiveVoice}::${(sc.tts_text || sc.display_text).trim()}`;
+      const hit = ttsCache[cacheKey];
+      const rawDur = hit
+        ? hit.dur / Math.max(0.85, speed)
+        : Math.max(1.8, countWords(sc.tts_text || sc.display_text) / (3.0 * Math.max(0.85, speed)) + 0.3);
+      const dur = Math.round((rawDur + gap) * 100) / 100;
+      out.push({
+        scene: sc,
+        index: idx,
+        start: cursor,
+        end: cursor + dur,
+        duration: dur,
+        isRealTts: !!hit,
+      });
+      cursor += dur;
+    });
+    return { spans: out, totalDuration: Math.max(1, Math.round(cursor * 100) / 100) };
+  }, [scenes, ttsCache, voice, defaultVoice, speed, gap]);
+
+  const safeIdx = Math.max(0, Math.min(scenes.length - 1, activeSceneIdx));
+  const activeScene = scenes[safeIdx];
+  const activeSpan = spans[safeIdx];
+  const sceneProgress =
+    activeSpan && activeSpan.duration > 0
+      ? Math.max(0, Math.min(1, (currentTime - activeSpan.start) / activeSpan.duration))
+      : 0;
+
+  const hasBgReady = approvedCount > 0 || reviewImages.length > 0;
+  const canRender = hasBgReady && priceToday.trim().length > 0 && !!draftSummary;
   const liveWordCount = scenes.reduce((acc, sc) => acc + countWords(sc.tts_text || sc.display_text), 0);
-  const liveDuration = Math.round(scenes.reduce((acc, sc) => acc + estimateSceneSeconds(sc, speed), 0) * 10) / 10;
 
-  const updateScenes = (nextScenes: AffiliateSceneDraft[], nextIdx?: number) => {
+  // Stop all playback audio cleanly
+  const stopAudio = useCallback(() => {
+    bgmAudioRef.current?.pause();
+    voiceAudioRef.current?.pause();
+    auditionAudioRef.current?.pause();
+    lastPlayedSceneRef.current = null;
+  }, []);
+
+  // Refs for smooth stutter-free Storyboard playback even when TTS loads mid-play
+  const spansRef = useRef(spans);
+  spansRef.current = spans;
+  const totalDurationRef = useRef(totalDuration);
+  totalDurationRef.current = totalDuration;
+  const currentTimeRef = useRef(currentTime);
+  currentTimeRef.current = currentTime;
+  const ttsCacheRef = useRef(ttsCache);
+  ttsCacheRef.current = ttsCache;
+  const sfxAssetsRef = useRef(sfxAssets);
+  sfxAssetsRef.current = sfxAssets;
+  const sfxVolumeRef = useRef(sfxVolume);
+  sfxVolumeRef.current = sfxVolume;
+  const speedRef = useRef(speed);
+  speedRef.current = speed;
+  const voiceRef = useRef(voice);
+  voiceRef.current = voice;
+  const defaultVoiceRef = useRef(defaultVoice);
+  defaultVoiceRef.current = defaultVoice;
+  const playClockRef = useRef<{ wall0: number; t0: number }>({ wall0: 0, t0: 0 });
+
+  useEffect(() => () => stopAudio(), [stopAudio]);
+
+  // Unified edit mutator with Undo history + Auto-Save
+  const commitDraft = useCallback(
+    (next: AffiliateDraftSummary["draft"], recordUndo = true) => {
+      if (recordUndo && draft) undoStack.push(draft);
+      setPreflightInfo(null);
+      onUpdateDraft(next);
+      scheduleSave(next);
+    },
+    [draft, onUpdateDraft, scheduleSave, undoStack]
+  );
+
+  const handleUndo = useCallback(() => {
     if (!draft) return;
-    onUpdateDraft({ ...draft, scenes: nextScenes });
-    if (nextIdx !== undefined) {
-      setActiveSceneIdx(Math.max(0, Math.min(nextScenes.length - 1, nextIdx)));
+    const prev = undoStack.undo(draft);
+    if (!prev) return;
+    onUpdateDraft(prev);
+    scheduleSave(prev);
+    toast.info("Đã hoàn tác");
+  }, [draft, onUpdateDraft, scheduleSave, undoStack]);
+
+  const handleRedo = useCallback(() => {
+    if (!draft) return;
+    const next = undoStack.redo(draft);
+    if (!next) return;
+    onUpdateDraft(next);
+    scheduleSave(next);
+    toast.info("Đã làm lại");
+  }, [draft, onUpdateDraft, scheduleSave, undoStack]);
+
+  const updateScene = useCallback(
+    (sceneId: string, patch: Partial<AffiliateSceneDraft>) => {
+      if (!draft) return;
+      const nextScenes = draft.scenes.map((x) => (x.id === sceneId ? { ...x, ...patch } : x));
+      commitDraft({ ...draft, scenes: nextScenes });
+    },
+    [commitDraft, draft]
+  );
+
+  const handleAddScene = () => {
+    if (!draft) return;
+    const next = [...scenes];
+    const insertAt = Math.min(scenes.length, safeIdx + 1);
+    next.splice(insertAt, 0, makeBlankScene());
+    commitDraft({ ...draft, scenes: next });
+    setActiveSceneIdx(insertAt);
+  };
+
+  const handleSplitScene = () => {
+    if (!draft || !activeScene) return;
+    const [d1, d2] = splitTextInHalf(activeScene.display_text);
+    const [t1, t2] = splitTextInHalf(activeScene.tts_text || activeScene.display_text);
+    const first: AffiliateSceneDraft = { ...activeScene, display_text: d1, tts_text: t1 };
+    const second: AffiliateSceneDraft = {
+      ...activeScene,
+      id: makeSceneId(),
+      beat: activeScene.beat === "cta" ? "cta" : "fact",
+      display_text: d2,
+      tts_text: t2,
+      sfx_id: null,
+    };
+    const next = [...scenes];
+    next.splice(safeIdx, 1, first, second);
+    commitDraft({ ...draft, scenes: next });
+    setActiveSceneIdx(safeIdx + 1);
+    toast.success("Đã tách cảnh thành 2 phần");
+  };
+
+  const handleMergeNext = () => {
+    if (!draft || safeIdx >= scenes.length - 1) return;
+    const cur = scenes[safeIdx];
+    const nxt = scenes[safeIdx + 1];
+    const merged: AffiliateSceneDraft = {
+      ...cur,
+      beat: nxt.beat === "cta" ? "cta" : cur.beat,
+      display_text: `${cur.display_text.trim()} ${nxt.display_text.trim()}`.trim(),
+      tts_text: `${(cur.tts_text || cur.display_text).trim()} ${(nxt.tts_text || nxt.display_text).trim()}`.trim(),
+    };
+    const next = [...scenes];
+    next.splice(safeIdx, 2, merged);
+    commitDraft({ ...draft, scenes: next });
+    toast.success("Đã gộp với cảnh kế tiếp");
+  };
+
+  const handleDuplicate = () => {
+    if (!draft || !activeScene) return;
+    const dup: AffiliateSceneDraft = { ...activeScene, id: makeSceneId() };
+    const next = [...scenes];
+    next.splice(safeIdx + 1, 0, dup);
+    commitDraft({ ...draft, scenes: next });
+    setActiveSceneIdx(safeIdx + 1);
+  };
+
+  const handleMove = (dir: -1 | 1) => {
+    if (!draft) return;
+    const target = safeIdx + dir;
+    if (target < 0 || target >= scenes.length) return;
+    const next = [...scenes];
+    [next[safeIdx], next[target]] = [next[target], next[safeIdx]];
+    commitDraft({ ...draft, scenes: next });
+    setActiveSceneIdx(target);
+  };
+
+  const handleDelete = () => {
+    if (!draft || scenes.length <= 1) return;
+    const next = scenes.filter((_, i) => i !== safeIdx);
+    commitDraft({ ...draft, scenes: next });
+    setActiveSceneIdx(Math.min(safeIdx, next.length - 1));
+  };
+
+  // Play single audio URL (BGM/SFX audition)
+  const playAudioUrl = useCallback((url: string, volume = 0.5) => {
+    auditionAudioRef.current?.pause();
+    const audio = new Audio(url);
+    audio.volume = Math.max(0, Math.min(1, volume));
+    auditionAudioRef.current = audio;
+    audio.play().catch(() => {});
+  }, []);
+
+  // Synthesize & cache TTS for a single scene
+  const fetchSceneTts = useCallback(
+    async (sc: AffiliateSceneDraft) => {
+      const text = (sc.tts_text || sc.display_text || "").trim();
+      if (!text) return null;
+      const effectiveVoice = (sc.voice_override || "").trim() || voice || defaultVoice;
+      const key = `${effectiveVoice}::${text}`;
+      if (ttsCache[key]) return ttsCache[key];
+      const res = await api.tts({
+        text,
+        voice: effectiveVoice,
+        precision: "fp32",
+        normalize: false,
+      });
+      const entry = { url: res.url, dur: res.duration };
+      setTtsCache((prev) => ({ ...prev, [key]: entry }));
+      return entry;
+    },
+    [defaultVoice, ttsCache, voice]
+  );
+
+  const handlePlaySceneTts = async (sc: AffiliateSceneDraft) => {
+    setTestingTts(true);
+    try {
+      const entry = await fetchSceneTts(sc);
+      if (!entry) return;
+      auditionAudioRef.current?.pause();
+      const audio = new Audio(entry.url);
+      audio.playbackRate = Math.max(0.75, Math.min(1.5, speed));
+      auditionAudioRef.current = audio;
+      await audio.play();
+    } catch (e) {
+      toast.error(`Lỗi phát TTS: ${(e as Error).message}`);
+    } finally {
+      setTestingTts(false);
     }
   };
 
-  const handleAddScene = (insertAfter?: number) => {
-    if (!draft) return;
-    const target = insertAfter !== undefined ? insertAfter : scenes.length - 1;
-    const refBeat = scenes[target]?.beat ?? "fact";
-    const created = makeBlankScene(refBeat);
-    const next = [...scenes];
-    next.splice(target + 1, 0, created);
-    updateScenes(next, target + 1);
-  };
+  // Storyboard Playback clock (ref-driven so TTS arrival or slider scrubs never glitch)
+  useEffect(() => {
+    if (!playing) {
+      stopAudio();
+      return;
+    }
 
-  const handleDuplicate = (idx: number) => {
-    const src = scenes[idx];
-    if (!src) return;
-    const dup: AffiliateSceneDraft = {
-      ...src,
-      id: `sc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    auditionAudioRef.current?.pause();
+    if (draft?.bgm_path && bgmVolume > 0) {
+      const bgm = bgmAudioRef.current ?? new Audio();
+      const wantedSrc = materialFileUrl("music", draft.bgm_path);
+      if (!bgm.src.endsWith(wantedSrc)) {
+        bgm.src = wantedSrc;
+      }
+      bgm.loop = true;
+      bgm.volume = Math.max(0, Math.min(1, bgmVolume));
+      bgmAudioRef.current = bgm;
+      bgm.play().catch(() => {});
+    }
+
+    playClockRef.current = {
+      wall0: performance.now(),
+      t0: currentTimeRef.current >= totalDurationRef.current - 0.1 ? 0 : currentTimeRef.current,
     };
-    const next = [...scenes];
-    next.splice(idx + 1, 0, dup);
-    updateScenes(next, idx + 1);
-  };
+    let rafId = 0;
 
-  const handleMove = (idx: number, dir: -1 | 1) => {
-    const target = idx + dir;
-    if (target < 0 || target >= scenes.length) return;
-    const next = [...scenes];
-    [next[idx], next[target]] = [next[target], next[idx]];
-    updateScenes(next, target);
-  };
+    const tick = (now: number) => {
+      const total = totalDurationRef.current;
+      const liveSpans = spansRef.current;
+      const nextT = playClockRef.current.t0 + (now - playClockRef.current.wall0) / 1000;
+      if (nextT >= total) {
+        setCurrentTime(0);
+        setActiveSceneIdx(0);
+        setPlaying(false);
+        return;
+      }
+      setCurrentTime(nextT);
+      const sp = liveSpans.find((s) => nextT >= s.start && nextT < s.end) || liveSpans[liveSpans.length - 1];
+      if (sp) {
+        setActiveSceneIdx(sp.index);
+        if (lastPlayedSceneRef.current !== sp.scene.id) {
+          lastPlayedSceneRef.current = sp.scene.id;
+          if (sp.scene.sfx_id && sfxVolumeRef.current > 0) {
+            const s = sfxAssetsRef.current.find((x) => x.id === sp.scene.sfx_id);
+            if (s) {
+              const sfxAudio = new Audio(materialFileUrl("sfx", s.file_path));
+              sfxAudio.volume = Math.max(0, Math.min(1, sfxVolumeRef.current));
+              sfxAudio.play().catch(() => {});
+            }
+          }
+          const effectiveVoice = (sp.scene.voice_override || "").trim() || voiceRef.current || defaultVoiceRef.current;
+          const key = `${effectiveVoice}::${(sp.scene.tts_text || sp.scene.display_text).trim()}`;
+          const cached = ttsCacheRef.current[key];
+          if (cached) {
+            voiceAudioRef.current?.pause();
+            const va = new Audio(cached.url);
+            va.playbackRate = Math.max(0.75, Math.min(1.5, speedRef.current));
+            voiceAudioRef.current = va;
+            va.play().catch(() => {});
+          } else {
+            fetchSceneTts(sp.scene).catch(() => {});
+          }
+        }
+      }
+      rafId = requestAnimationFrame(tick);
+    };
 
-  const handleDelete = (idx: number) => {
-    if (scenes.length <= 1) return;
-    const next = scenes.filter((_, i) => i !== idx);
-    updateScenes(next, Math.min(idx, next.length - 1));
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing]);
+
+  // Keep constant BGM volume live when dragging slider during playback
+  useEffect(() => {
+    if (bgmAudioRef.current) {
+      bgmAudioRef.current.volume = Math.max(0, Math.min(1, bgmVolume));
+    }
+  }, [bgmVolume]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing =
+        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT");
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
+        if (!typing) {
+          e.preventDefault();
+          handleUndo();
+        }
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey))) {
+        if (!typing) {
+          e.preventDefault();
+          handleRedo();
+        }
+        return;
+      }
+      if (typing) return;
+      if (e.code === "Space") {
+        e.preventDefault();
+        setPlaying((p) => !p);
+      } else if (e.key === "ArrowLeft") {
+        setActiveSceneIdx((i) => {
+          const ni = Math.max(0, i - 1);
+          if (spans[ni]) setCurrentTime(spans[ni].start);
+          return ni;
+        });
+      } else if (e.key === "ArrowRight") {
+        setActiveSceneIdx((i) => {
+          const ni = Math.min(scenes.length - 1, i + 1);
+          if (spans[ni]) setCurrentTime(spans[ni].start);
+          return ni;
+        });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleRedo, handleUndo, scenes.length, spans]);
+
+  const handlePreflight = async () => {
+    if (!draft) return;
+    try {
+      await flushSave({ ...draft, confirmed_price_today: priceToday });
+      const rep = await api.affPreflight(draft.product_id, preset, voice || undefined);
+      const warnCount = rep.warnings?.length ?? 0;
+      const overlapCount = rep.geometry?.overlaps?.length ?? 0;
+      setPreflightInfo(
+        `Dự kiến ${rep.predicted_total_duration.toFixed(1)}s · ${overlapCount} overlap · ${warnCount} cảnh báo.`
+      );
+      if (warnCount === 0 && overlapCount === 0) toast.success("Preflight hoàn hảo, sẵn sàng xuất video!");
+      else toast.warning(`Preflight có ${warnCount} cảnh báo / ${overlapCount} overlap.`);
+    } catch (e) {
+      toast.error(`Lỗi Preflight: ${(e as Error).message}`);
+    }
   };
 
   return (
     <div className="space-y-3">
-      {/* Top AI bar */}
+      {/* Studio Top Bar */}
       <Card>
-        <CardContent className="p-3 flex flex-wrap items-center gap-2">
+        <CardContent className="p-2.5 flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 pr-2 border-r">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-8 w-8 p-0"
+              disabled={!undoStack.canUndo}
+              onClick={handleUndo}
+              title="Hoàn tác (Ctrl+Z)"
+            >
+              <Undo2 className="h-4 w-4" />
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-8 w-8 p-0"
+              disabled={!undoStack.canRedo}
+              onClick={handleRedo}
+              title="Làm lại (Ctrl+Y)"
+            >
+              <Redo2 className="h-4 w-4" />
+            </Button>
+          </div>
+
           <Input
             value={extraNote}
             onChange={(e) => onExtraNoteChange(e.target.value)}
             placeholder="Yêu cầu thêm cho AI Fusion (tùy chọn)..."
-            className="h-8 flex-1 min-w-[220px] text-xs"
+            className="h-8 flex-1 min-w-[180px] text-xs"
           />
-          <Button size="sm" onClick={onDirect} disabled={directing}>
-            {directing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-            AI Tạo Kịch bản Fusion
+          <Button size="sm" variant="secondary" onClick={onDirect} disabled={directing}>
+            {directing ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : <Sparkles className="h-3.5 w-3.5 mr-1" />}
+            AI Tạo kịch bản
           </Button>
+
           {draft && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => onSaveDraft(draft)}
-              disabled={savingDraft}
-            >
-              {savingDraft ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-              Lưu chỉnh sửa
-            </Button>
+            <>
+              <span className="text-[11px] text-muted-foreground flex items-center gap-1 px-1">
+                {saveState === "saving" ? (
+                  <>
+                    <Loader2 className="h-3 w-3 animate-spin" /> Đang lưu...
+                  </>
+                ) : saveState === "error" ? (
+                  <span className="text-destructive">Lỗi tự lưu</span>
+                ) : (
+                  <>
+                    <Check className="h-3 w-3 text-emerald-500" /> Đã lưu
+                  </>
+                )}
+              </span>
+              <Button size="sm" variant="outline" onClick={() => onSaveDraft(draft)} disabled={savingDraft}>
+                <Save className="h-3.5 w-3.5 mr-1" /> Lưu
+              </Button>
+              <Button size="sm" variant="outline" disabled={!canRender || previewing} onClick={onPreview}>
+                {previewing ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : <Eye className="h-3.5 w-3.5 mr-1" />}
+                Preview
+              </Button>
+              <Button size="sm" disabled={!canRender || rendering} onClick={onRender}>
+                {rendering ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : <Film className="h-3.5 w-3.5 mr-1" />}
+                Xuất MP4
+              </Button>
+            </>
           )}
         </CardContent>
       </Card>
 
-      {draftSummary && draft && (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-          {/* LEFT: Interactive Scene Editor */}
-          <div className="xl:col-span-7 space-y-3">
-            {draftSummary.risky_claims.length > 0 && (
-              <Card className="border-amber-500/60 bg-amber-50/40 dark:bg-amber-950/20">
-                <CardContent className="p-3 space-y-1 text-xs">
-                  <div className="font-medium flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
-                    <ShieldAlert className="h-4 w-4" /> Phát hiện từ khóa rủi ro TikTok Shop:
+      {/* Warnings / TikTok Shop risky claims */}
+      {draftSummary && (draftSummary.risky_claims.length > 0 || draftSummary.warnings.length > 0) && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+          {draftSummary.risky_claims.length > 0 && (
+            <Card className="border-amber-500/60 bg-amber-50/40 dark:bg-amber-950/20">
+              <CardContent className="p-2.5 space-y-1 text-[11px]">
+                <div className="font-medium flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
+                  <ShieldAlert className="h-3.5 w-3.5" /> Từ khóa rủi ro TikTok Shop:
+                </div>
+                {draftSummary.risky_claims.map((h, i) => (
+                  <div key={i}>
+                    • Cảnh #{h.scene_index}: "<strong>{h.matched_phrase}</strong>" → {h.suggestion}
                   </div>
-                  {draftSummary.risky_claims.map((h, i) => (
-                    <div key={i} className="text-[11px]">
-                      • Cảnh #{h.scene_index}: "<strong>{h.matched_phrase}</strong>" → {h.suggestion}
-                    </div>
-                  ))}
-                </CardContent>
-              </Card>
-            )}
-
-            {draftSummary.warnings.length > 0 && (
-              <Card className="border-destructive/40">
-                <CardContent className="p-3 space-y-1 text-xs">
-                  {draftSummary.warnings.map((w, i) => (
-                    <div key={i} className="flex items-center gap-1.5 text-destructive">
-                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> {w.message}
-                    </div>
-                  ))}
-                </CardContent>
-              </Card>
-            )}
-
-            {/* Scene toolbar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-xs">
-              <div className="flex items-center gap-2">
-                <span className="font-semibold">Danh sách cảnh ({scenes.length})</span>
-                <Badge variant="outline">
-                  {liveWordCount} từ · ~{liveDuration}s
-                </Badge>
-              </div>
-              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => handleAddScene()}>
-                <Plus className="h-3.5 w-3.5" /> Thêm cảnh
-              </Button>
-            </div>
-
-            {scenes.map((sc, idx) => {
-              const isSelected = idx === activeSceneIdx;
-              const labelLen = (sc.label || "").length;
-              const estSec = estimateSceneSeconds(sc, speed);
-              return (
-                <Card
-                  key={sc.id}
-                  onClick={() => setActiveSceneIdx(idx)}
-                  className={`transition cursor-pointer ${
-                    isSelected ? "ring-2 ring-primary border-primary/60" : "hover:border-muted-foreground/40"
-                  }`}
-                >
-                  <CardContent className="p-3 space-y-2.5 text-xs">
-                    {/* Row 1: index, beat, label, est duration, structure actions */}
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <Badge variant={isSelected ? "default" : "outline"}>Cảnh {idx + 1}</Badge>
-                        <NativeSelect
-                          value={sc.beat}
-                          onChange={(e) => {
-                            const nextBeat = e.target.value as AffiliateSceneDraft["beat"];
-                            updateScenes(
-                              scenes.map((x) => (x.id === sc.id ? { ...x, beat: nextBeat } : x)),
-                              idx
-                            );
-                          }}
-                          className="h-7 text-[11px] w-[86px]"
-                        >
-                          <option value="hook">hook</option>
-                          <option value="context">context</option>
-                          <option value="fact">fact</option>
-                          <option value="con">con</option>
-                          <option value="cta">cta</option>
-                        </NativeSelect>
-                        <span className="text-[11px] text-muted-foreground">~{estSec}s</span>
-                      </div>
-
-                      <div className="flex items-center gap-1">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 w-7 p-0"
-                          disabled={idx === 0}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleMove(idx, -1);
-                          }}
-                          title="Đưa lên trên"
-                        >
-                          <ArrowUp className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 w-7 p-0"
-                          disabled={idx === scenes.length - 1}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleMove(idx, 1);
-                          }}
-                          title="Đưa xuống dưới"
-                        >
-                          <ArrowDown className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 w-7 p-0"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDuplicate(idx);
-                          }}
-                          title="Nhân đôi cảnh"
-                        >
-                          <Copy className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 w-7 p-0 text-destructive hover:text-destructive"
-                          disabled={scenes.length <= 1}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDelete(idx);
-                          }}
-                          title="Xóa cảnh"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    </div>
-
-                    {/* Row 2: Pill Badge Label */}
-                    <div className="flex items-center gap-2">
-                      <label className="text-[11px] text-muted-foreground shrink-0">Nhãn pill trên:</label>
-                      <Input
-                        value={sc.label}
-                        onChange={(e) =>
-                          updateScenes(scenes.map((x) => (x.id === sc.id ? { ...x, label: e.target.value } : x)))
-                        }
-                        placeholder="Vd: Cảnh báo trước khi mua"
-                        className="h-7 text-xs flex-1"
-                      />
-                      <span
-                        className={`text-[10px] shrink-0 tabular-nums ${
-                          labelLen > 28 ? "text-amber-600 font-semibold" : "text-muted-foreground"
-                        }`}
-                      >
-                        {labelLen}/28
-                      </span>
-                    </div>
-
-                    {/* Row 3: Subtitle + TTS */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                      <div>
-                        <div className="flex items-center justify-between">
-                          <label className="text-[11px] text-muted-foreground">Phụ đề hiển thị (≤2 dòng)</label>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              updateScenes(
-                                scenes.map((x) => (x.id === sc.id ? { ...x, tts_text: sc.display_text } : x))
-                              );
-                            }}
-                            className="text-[10px] text-primary hover:underline"
-                          >
-                            Đồng bộ → TTS
-                          </button>
-                        </div>
-                        <Textarea
-                          rows={2}
-                          value={sc.display_text}
-                          onChange={(e) =>
-                            updateScenes(
-                              scenes.map((x) => (x.id === sc.id ? { ...x, display_text: e.target.value } : x))
-                            )
-                          }
-                          className="mt-1 text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[11px] text-muted-foreground">Giọng đọc TTS</label>
-                        <Textarea
-                          rows={2}
-                          value={sc.tts_text}
-                          onChange={(e) =>
-                            updateScenes(scenes.map((x) => (x.id === sc.id ? { ...x, tts_text: e.target.value } : x)))
-                          }
-                          className="mt-1 text-xs"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Row 4: Image + Transition SFX */}
-                    <div className="flex flex-wrap items-center gap-3 pt-0.5">
-                      {reviewImages.length > 0 && (
-                        <div className="flex items-center gap-1.5 min-w-[200px] flex-1">
-                          <label className="text-[11px] text-muted-foreground shrink-0">Ảnh:</label>
-                          <NativeSelect
-                            value={sc.image_rel_path || ""}
-                            onChange={(e) => {
-                              const val = e.target.value || null;
-                              updateScenes(
-                                scenes.map((x) => (x.id === sc.id ? { ...x, image_rel_path: val } : x))
-                              );
-                            }}
-                            className="h-7 text-[11px] flex-1"
-                          >
-                            <option value="">Tự xoay vòng ảnh</option>
-                            {reviewImages.map((img) => {
-                              const rel = img.file_rel_path || `review_images/${img.video_id}.jpg`;
-                              return (
-                                <option key={img.video_id} value={rel}>
-                                  {img.creator_handle || img.video_id}{" "}
-                                  {img.status === "approved" ? "(đã duyệt)" : "(chờ duyệt)"}
-                                </option>
-                              );
-                            })}
-                          </NativeSelect>
-                          {sc.image_rel_path && (() => {
-                            const matched = reviewImages.find((img) => img.file_rel_path === sc.image_rel_path);
-                            return matched ? (
-                              <img
-                                src={matched.file_url}
-                                alt=""
-                                className="h-7 w-7 rounded object-cover border shrink-0"
-                              />
-                            ) : null;
-                          })()}
-                        </div>
-                      )}
-
-                      <div className="flex items-center gap-1.5 min-w-[165px]">
-                        <label className="text-[11px] text-muted-foreground shrink-0">SFX chuyển cảnh:</label>
-                        <NativeSelect
-                          value={sc.sfx_id || ""}
-                          onChange={(e) => {
-                            const val = e.target.value || null;
-                            updateScenes(scenes.map((x) => (x.id === sc.id ? { ...x, sfx_id: val } : x)));
-                          }}
-                          className="h-7 text-[11px]"
-                        >
-                          <option value="">Không dùng</option>
-                          {transitionSfx.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.file_path}
-                            </option>
-                          ))}
-                        </NativeSelect>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              );
-            })}
-
-            {/* CTA Banner Editor */}
-            <Card>
-              <CardContent className="p-3 space-y-1.5 text-xs">
-                <label className="font-medium">Banner CTA cảnh cuối (hiện ở góc trái trên nút Giỏ hàng)</label>
-                <Input
-                  value={draft.cta_text}
-                  onChange={(e) => onUpdateDraft({ ...draft, cta_text: e.target.value })}
-                  placeholder="👇 Nhấn giỏ hàng góc trái — Nay còn 105k"
-                  className="h-8 text-xs"
-                />
+                ))}
               </CardContent>
             </Card>
-
-            {(draft.caption || (draft.hashtags && draft.hashtags.length > 0)) && (
-              <CaptionHashtagsBox
-                caption={draft.caption}
-                hashtags={draft.hashtags}
-                editable
-                onChange={(caption, hashtags) => onUpdateDraft({ ...draft, caption, hashtags })}
-              />
-            )}
-          </div>
-
-          {/* RIGHT: Live 9:16 Preview + Audio/Export Controls */}
-          <div className="xl:col-span-5 space-y-3 xl:sticky xl:top-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-1 gap-3">
-              {/* Instant 9:16 Phone Preview */}
-              <Card>
-                <CardContent className="p-3">
-                  <div className="max-w-[270px] mx-auto">
-                    <AffiliatePhonePreview
-                      scenes={scenes}
-                      activeSceneIndex={activeSceneIdx}
-                      onSelectScene={setActiveSceneIdx}
-                      ctaText={draft.cta_text}
-                      priceToday={priceToday}
-                      reviewImages={reviewImages}
-                      preset={preset}
-                      previewUrl={previewUrl}
-                      productName={draft.product_name}
-                    />
+          )}
+          {draftSummary.warnings.length > 0 && (
+            <Card className="border-destructive/40">
+              <CardContent className="p-2.5 space-y-1 text-[11px]">
+                {draftSummary.warnings.map((w, i) => (
+                  <div key={i} className="flex items-center gap-1.5 text-destructive">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> {w.message}
                   </div>
-                </CardContent>
-              </Card>
+                ))}
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      )}
 
-              {/* Global Audio, Speed & Export */}
-              <Card>
-                <CardHeader className="py-2.5 px-4">
-                  <CardTitle className="text-sm flex items-center justify-between">
-                    <span>Âm thanh & Xuất video</span>
-                    <span className="text-[11px] font-normal text-muted-foreground">
-                      {liveWordCount} từ (~{liveDuration}s)
-                    </span>
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3 text-xs px-4 pb-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <span>Nền sản phẩm 9:16:</span>
-                    {approvedCount > 0 ? (
-                      <Badge variant="success">{approvedCount} video B-roll</Badge>
-                    ) : reviewImages.length > 0 ? (
-                      <Badge variant="secondary">{reviewImages.length} ảnh (Ken Burns)</Badge>
-                    ) : (
-                      <Badge variant="destructive">Thiếu ảnh/video</Badge>
-                    )}
-                  </div>
+      {/* Main 3-Pane Editor Studio */}
+      {draftSummary && draft && (
+        <>
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 items-start">
+            {/* PANE 1: Storyboard List */}
+            <div className="xl:col-span-3 rounded-xl border bg-card p-2.5 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold">Cảnh ({scenes.length})</span>
+                <Badge variant="outline" className="text-[10px]">
+                  {liveWordCount} từ · {totalDuration.toFixed(1)}s
+                </Badge>
+              </div>
 
-                  {/* BGM Picker + Constant Volume */}
-                  <div className="rounded-md border p-2.5 space-y-2 bg-muted/20">
-                    <div className="flex items-center justify-between">
-                      <label className="font-medium flex items-center gap-1.5">
-                        <Music className="h-3.5 w-3.5" /> Nhạc nền (BGM)
-                      </label>
-                      <Badge variant={autoDucking ? "outline" : "success"} className="text-[10px]">
-                        {autoDucking ? "Tự giảm khi nói" : "Chạy đều"}
-                      </Badge>
-                    </div>
-                    <NativeSelect
-                      value={draft.bgm_path || ""}
-                      onChange={(e) => onUpdateDraft({ ...draft, bgm_path: e.target.value || null })}
-                      className="h-8 text-xs"
+              {/* Compact edit actions */}
+              <div className="flex flex-wrap gap-1">
+                <Button size="sm" variant="outline" className="h-7 px-2 text-[10px]" onClick={handleAddScene} title="Thêm cảnh">
+                  <Plus className="h-3 w-3 mr-0.5" /> Thêm
+                </Button>
+                <Button size="sm" variant="outline" className="h-7 px-2 text-[10px]" onClick={handleSplitScene} title="Tách đôi cảnh đang chọn">
+                  <Scissors className="h-3 w-3 mr-0.5" /> Tách
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2 text-[10px]"
+                  disabled={safeIdx >= scenes.length - 1}
+                  onClick={handleMergeNext}
+                  title="Gộp với cảnh sau"
+                >
+                  <Merge className="h-3 w-3 mr-0.5" /> Gộp
+                </Button>
+                <Button size="sm" variant="ghost" className="h-7 w-7 p-0" disabled={safeIdx === 0} onClick={() => handleMove(-1)} title="Lên">
+                  <ArrowUp className="h-3 w-3" />
+                </Button>
+                <Button size="sm" variant="ghost" className="h-7 w-7 p-0" disabled={safeIdx >= scenes.length - 1} onClick={() => handleMove(1)} title="Xuống">
+                  <ArrowDown className="h-3 w-3" />
+                </Button>
+                <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={handleDuplicate} title="Nhân đôi">
+                  <Copy className="h-3 w-3" />
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 w-7 p-0 text-destructive"
+                  disabled={scenes.length <= 1}
+                  onClick={handleDelete}
+                  title="Xóa cảnh"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </Button>
+              </div>
+
+              <div className="space-y-1.5 max-h-[540px] overflow-y-auto pr-0.5">
+                {spans.map((sp) => {
+                  const selected = sp.index === safeIdx;
+                  const thumb = sp.scene.image_rel_path
+                    ? reviewImages.find((img) => img.file_rel_path === sp.scene.image_rel_path)?.file_url
+                    : reviewImages.length > 0
+                    ? reviewImages[sp.index % reviewImages.length]?.file_url
+                    : undefined;
+                  return (
+                    <button
+                      key={sp.scene.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveSceneIdx(sp.index);
+                        setCurrentTime(sp.start);
+                      }}
+                      className={`w-full text-left rounded-lg border p-2 flex gap-2 items-start transition ${
+                        selected
+                          ? "border-primary bg-primary/5 ring-1 ring-primary"
+                          : "border-border hover:border-muted-foreground/50"
+                      }`}
                     >
-                      <option value="">Không dùng nhạc nền</option>
-                      {music.map((m) => (
-                        <option key={m.path} value={m.path}>
-                          {m.path}
-                        </option>
-                      ))}
-                    </NativeSelect>
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                        <span>Âm lượng nhạc nền</span>
-                        <span className="tabular-nums font-medium text-foreground">
-                          {Math.round(bgmVolume * 100)}%
-                        </span>
+                      {thumb ? (
+                        <img src={thumb} alt="" className="h-11 w-9 rounded object-cover border shrink-0 bg-muted" />
+                      ) : (
+                        <div className="h-11 w-9 rounded border bg-muted shrink-0 flex items-center justify-center text-[9px] text-muted-foreground">
+                          #{sp.index + 1}
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center justify-between gap-1 text-[10px]">
+                          <span className="font-semibold">
+                            #{sp.index + 1} · {sp.scene.beat}
+                          </span>
+                          <span className={`tabular-nums ${sp.isRealTts ? "text-emerald-600 font-medium" : "text-muted-foreground"}`}>
+                            {sp.duration.toFixed(1)}s
+                          </span>
+                        </div>
+                        <p className="text-[11px] leading-snug line-clamp-2 text-foreground/90">
+                          {sp.scene.display_text}
+                        </p>
                       </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={35}
-                        step={1}
-                        value={Math.round(bgmVolume * 100)}
-                        onChange={(e) =>
-                          onUpdateDraft({ ...draft, bgm_volume: Number(e.target.value) / 100 })
-                        }
-                        className="w-full accent-primary cursor-pointer"
-                      />
-                    </div>
-                    <label className="flex items-center gap-2 text-[11px] text-muted-foreground cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={autoDucking}
-                        onChange={(e) => onUpdateDraft({ ...draft, auto_ducking: e.target.checked })}
-                        className="rounded border"
-                      />
-                      Tự giảm nhạc khi có giọng nói (tắt = nhạc đều)
-                    </label>
-                  </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
-                  {/* Voice Speed */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-muted-foreground">Tốc độ giọng đọc</span>
-                      <span className="font-medium tabular-nums">{speed.toFixed(2)}x</span>
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {SPEED_PRESETS.map((sp) => (
-                        <Button
-                          key={sp}
-                          type="button"
-                          size="sm"
-                          variant={Math.abs(speed - sp) < 0.01 ? "default" : "outline"}
-                          className="h-6 px-2 text-[10px]"
-                          onClick={() => onUpdateDraft({ ...draft, speed: sp })}
-                        >
-                          {sp}x
-                        </Button>
-                      ))}
-                    </div>
-                  </div>
+            {/* PANE 2: Live 9:16 Stage */}
+            <div className="xl:col-span-4 rounded-xl border bg-card p-3">
+              <div className="max-w-[285px] mx-auto">
+                <AffiliatePhonePreview
+                  scenes={scenes}
+                  activeSceneIndex={safeIdx}
+                  sceneProgress={sceneProgress}
+                  onSelectScene={(idx) => {
+                    setActiveSceneIdx(idx);
+                    if (spans[idx]) setCurrentTime(spans[idx].start);
+                  }}
+                  playing={playing}
+                  onTogglePlay={() => setPlaying((p) => !p)}
+                  currentTime={currentTime}
+                  totalDuration={totalDuration}
+                  ctaText={draft.cta_text}
+                  ctaBgColor={draft.cta_bg_color}
+                  ctaTextColor={draft.cta_text_color}
+                  ctaPosition={draft.cta_position}
+                  ctaYPct={draft.cta_y_pct}
+                  subtitleStyle={draft.subtitle_style}
+                  extraTexts={draft.extra_texts}
+                  watermark={draft.watermark_override ?? defaultWatermark}
+                  priceToday={priceToday}
+                  reviewImages={reviewImages}
+                  preset={preset}
+                  previewUrl={previewUrl}
+                  productName={draft.product_name}
+                />
+              </div>
+              <div className="mt-2 text-center text-[10px] text-muted-foreground">
+                Phím tắt: <strong>Space</strong> phát/dừng · <strong>←/→</strong> chuyển cảnh · <strong>Ctrl+Z/Y</strong> hoàn tác
+              </div>
+            </div>
 
-                  {/* Layout Preset */}
-                  <div>
-                    <label className="text-muted-foreground">Bố cục hiển thị</label>
-                    <NativeSelect
-                      value={preset}
-                      onChange={(e) => onPresetChange(e.target.value as LayoutPreset)}
-                      className="mt-1 h-8 text-xs"
-                    >
-                      <option value="visual_subtitle">Visual-First bán hàng (khuyên dùng)</option>
-                      <option value="top_compact">Thẻ gọn trên (top_compact)</option>
-                      <option value="center">Thẻ giữa (center)</option>
-                      <option value="bottom_compact">Thẻ gọn dưới (bottom_compact)</option>
-                    </NativeSelect>
-                  </div>
-
-                  {/* Voice Selector */}
-                  <div>
-                    <label className="text-muted-foreground">Giọng đọc cho video này</label>
-                    <NativeSelect
-                      value={voice}
-                      onChange={(e) => onVoiceChange(e.target.value)}
-                      className="mt-1 h-8 text-xs"
-                    >
-                      <option value="">Mặc định ({defaultVoice || "tự động"})</option>
-                      {femaleVoices.length > 0 && (
-                        <optgroup label="Giọng Nữ — Thời trang / Mỹ phẩm">
-                          {femaleVoices.map((v) => (
-                            <option key={v.id} value={v.id}>
-                              [Nữ] {v.label}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      {maleVoices.length > 0 && (
-                        <optgroup label="Giọng Nam — Công nghệ / Gia dụng">
-                          {maleVoices.map((v) => (
-                            <option key={v.id} value={v.id}>
-                              [Nam] {v.label}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      {otherVoices.length > 0 && (
-                        <optgroup label="Giọng khác">
-                          {otherVoices.map((v) => (
-                            <option key={v.id} value={v.id}>
-                              {v.label}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </NativeSelect>
-                    <div className="mt-1 text-[10px] text-muted-foreground">
-                      Gợi ý: giọng <strong>Nữ</strong> cho thời trang/mỹ phẩm, <strong>Nam</strong> cho công nghệ/gia dụng.
-                    </div>
-                  </div>
-
-                  {!canRender && (
-                    <div className="rounded border border-destructive/40 bg-destructive/5 p-2 text-[11px] text-destructive">
-                      Cần điền Giá hôm nay và có ít nhất 1 video B-roll hoặc 1 ảnh sản phẩm/review ở Bước 2.
-                    </div>
-                  )}
-
-                  <div className="flex gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="flex-1"
-                      disabled={!canRender || previewing}
-                      onClick={onPreview}
-                    >
-                      {previewing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Eye className="h-3.5 w-3.5" />}
-                      Xem trước MP4
-                    </Button>
-                    <Button
-                      size="sm"
-                      className="flex-1"
-                      disabled={!canRender || rendering}
-                      onClick={onRender}
-                    >
-                      {rendering ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Film className="h-3.5 w-3.5" />}
-                      Xuất MP4
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
+            {/* PANE 3: 4-Tab Studio Inspector */}
+            <div className="xl:col-span-5">
+              <AffiliateInspector
+                draft={draft}
+                activeScene={activeScene}
+                activeSceneIndex={safeIdx}
+                reviewImages={reviewImages}
+                music={music}
+                sfxAssets={sfxAssets}
+                voices={voices}
+                voice={voice}
+                defaultVoice={defaultVoice}
+                preset={preset}
+                approvedCount={approvedCount}
+                priceToday={priceToday}
+                canRender={canRender}
+                previewing={previewing}
+                rendering={rendering}
+                testingTts={testingTts}
+                preflightInfo={preflightInfo}
+                onUpdateDraft={(next) => commitDraft(next)}
+                onUpdateScene={updateScene}
+                onVoiceChange={onVoiceChange}
+                onPresetChange={onPresetChange}
+                onPlaySceneTts={handlePlaySceneTts}
+                onPlayAudioUrl={playAudioUrl}
+                onPreflight={handlePreflight}
+                onPreview={onPreview}
+                onRender={onRender}
+              />
             </div>
           </div>
-        </div>
+
+          {/* BOTTOM: Multi-Track Visual Timeline */}
+          <AffiliateTimeline
+            spans={spans}
+            totalDuration={totalDuration}
+            currentTime={currentTime}
+            activeSceneIndex={safeIdx}
+            bgmPath={draft.bgm_path}
+            bgmVolume={bgmVolume}
+            onSeek={(t) => {
+              setCurrentTime(t);
+              playClockRef.current = { wall0: performance.now(), t0: t };
+              lastPlayedSceneRef.current = null;
+              const sp = spans.find((s) => t >= s.start && t < s.end) || spans[spans.length - 1];
+              if (sp) setActiveSceneIdx(sp.index);
+            }}
+            onSelectScene={(idx) => {
+              setActiveSceneIdx(idx);
+              if (spans[idx]) {
+                setCurrentTime(spans[idx].start);
+                playClockRef.current = { wall0: performance.now(), t0: spans[idx].start };
+                lastPlayedSceneRef.current = null;
+              }
+            }}
+          />
+        </>
       )}
     </div>
   );

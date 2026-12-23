@@ -24,6 +24,7 @@ import { formatTrimInput, VaultStep } from "./VaultStep";
 interface AffiliatePageProps {
   voices: VoiceInfo[];
   defaultVoice: string;
+  defaultWatermark?: string;
   music: MaterialsBundle["music"];
   sfxAssets: SfxAsset[];
   onRenderStarted: () => void;
@@ -40,7 +41,14 @@ function parseTrimInput(raw: string): [number, number][] {
   return ranges;
 }
 
-export function AffiliatePage({ voices, defaultVoice, music, sfxAssets, onRenderStarted }: AffiliatePageProps) {
+export function AffiliatePage({
+  voices,
+  defaultVoice,
+  defaultWatermark = "",
+  music,
+  sfxAssets,
+  onRenderStarted,
+}: AffiliatePageProps) {
   const [products, setProducts] = useState<AffiliateProduct[]>([]);
   const [selectedPid, setSelectedPid] = useState("");
   const [detail, setDetail] = useState<AffiliateProductDetail | null>(null);
@@ -448,6 +456,7 @@ export function AffiliatePage({ voices, defaultVoice, music, sfxAssets, onRender
                 voices={voices}
                 voice={selectedVoice}
                 defaultVoice={defaultVoice}
+                defaultWatermark={defaultWatermark}
                 onVoiceChange={setSelectedVoice}
                 approvedCount={approvedCount}
                 priceToday={priceToday}

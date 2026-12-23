@@ -1,5 +1,5 @@
-import type { RefObject } from "react";
-import { Eye, Loader2, Pause, Play, Zap } from "lucide-react";
+import { useState, type RefObject } from "react";
+import { Eye, Grid3x3, Loader2, Pause, Play, ShieldCheck, Zap } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -34,6 +34,9 @@ export function CanvasStage({
   total,
   onSeek,
 }: CanvasStageProps) {
+  const [showSafeZone, setShowSafeZone] = useState(true);
+  const [showGrid, setShowGrid] = useState(false);
+
   return (
     <Card className="lg:col-span-5">
       <CardContent className="p-4 flex flex-col items-center gap-3">
@@ -60,19 +63,65 @@ export function CanvasStage({
               Pre-Export MP4
             </button>
           </div>
-          {stageMode === "mp4" && previewDirty && previewUrl && (
-            <Badge variant="warning">Cần dựng lại</Badge>
-          )}
+          <div className="flex items-center gap-1">
+            {stageMode === "live" && (
+              <>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant={showSafeZone ? "secondary" : "ghost"}
+                  className="h-7 w-7"
+                  onClick={() => setShowSafeZone((v) => !v)}
+                  title="Hiện/ẩn vùng an toàn TikTok"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant={showGrid ? "secondary" : "ghost"}
+                  className="h-7 w-7"
+                  onClick={() => setShowGrid((v) => !v)}
+                  title="Hiện/ẩn lưới căn giữa"
+                >
+                  <Grid3x3 className="h-3.5 w-3.5" />
+                </Button>
+              </>
+            )}
+            {stageMode === "mp4" && previewDirty && previewUrl && (
+              <Badge variant="warning">Cần dựng lại</Badge>
+            )}
+          </div>
         </div>
 
         {stageMode === "live" ? (
           <>
-            <canvas
-              ref={canvasRef}
-              width={270}
-              height={480}
-              className="rounded-xl border shadow-sm bg-zinc-900"
-            />
+            <div className="relative rounded-xl border shadow-sm overflow-hidden bg-zinc-900">
+              <canvas
+                ref={canvasRef}
+                width={270}
+                height={480}
+                className="block"
+              />
+              {showGrid && (
+                <div className="pointer-events-none absolute inset-0">
+                  <div className="absolute inset-y-0 left-1/2 w-px bg-white/25" />
+                  <div className="absolute inset-x-0 top-1/2 h-px bg-white/25" />
+                  <div className="absolute inset-y-0 left-1/3 w-px bg-white/10" />
+                  <div className="absolute inset-y-0 left-2/3 w-px bg-white/10" />
+                </div>
+              )}
+              {showSafeZone && (
+                <>
+                  <div className="pointer-events-none absolute inset-x-0 top-0 h-[9%] border-b border-dashed border-cyan-400/50 bg-cyan-500/10 flex items-end justify-center pb-0.5">
+                    <span className="text-[8px] text-cyan-200/80 uppercase">Tai thỏ / Tìm kiếm</span>
+                  </div>
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[17%] border-t border-dashed border-rose-400/60 bg-rose-500/10 flex items-start justify-center pt-0.5">
+                    <span className="text-[8px] text-rose-200/80 uppercase">Mô tả / Tương tác TikTok</span>
+                  </div>
+                </>
+              )}
+            </div>
             <div className="w-full flex items-center gap-2">
               <Button size="icon" variant="outline" className="h-8 w-8" onClick={onTogglePlay}>
                 {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}

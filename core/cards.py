@@ -545,14 +545,22 @@ def render_clean_subtitle(
     *,
     max_w: int = 960,
     max_lines: int = 2,
+    font_size: int | None = None,
+    text_color: str = "#FFFFFF",
+    bg_color: str = "#0A0A0C",
     bg_alpha: int = 166,
 ) -> Image.Image:
-    """Clean short subtitle with dark rounded translucent pill (~65% alpha), max 2 lines."""
+    """Clean short subtitle with customizable rounded translucent pill, max 2 lines."""
     clean = " ".join((text or "").split()).strip()
     pad_x, pad_y = 34, 18
-    chosen_font = font(42, True)
+    if font_size is not None:
+        base = max(30, min(56, int(font_size)))
+        candidates = tuple(dict.fromkeys([base, max(30, base - 2), max(30, base - 4), max(30, base - 6), 34]))
+    else:
+        candidates = (46, 44, 42, 40, 38)
+    chosen_font = font(candidates[-1], True)
     lines: list[list[Atom]] = []
-    for size in (46, 44, 42, 40, 38):
+    for size in candidates:
         f = font(size, True)
         wrapped = wrap(clean, f, max_w - pad_x * 2)
         if len(wrapped) <= max_lines:
@@ -560,7 +568,7 @@ def render_clean_subtitle(
             lines = wrapped
             break
     if not lines:
-        chosen_font = font(38, True)
+        chosen_font = font(candidates[-1], True)
         lines = wrap(clean, chosen_font, max_w - pad_x * 2)[:max_lines]
         if lines:
             last = line_text(lines[-1])
@@ -576,18 +584,22 @@ def render_clean_subtitle(
     w = min(max_w, max(220, int(content_w + pad_x * 2)))
     h = max(72, len(lines) * line_h + pad_y * 2)
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=24, fill=(10, 10, 12, bg_alpha))
+    bg_rgb = _parse_hex_rgba(bg_color, (10, 10, 12, 255))[:3]
+    fg_rgba = _parse_hex_rgba(text_color, (255, 255, 255, 255))
+    clamped_alpha = max(0, min(255, int(bg_alpha)))
+    if clamped_alpha > 0:
+        draw = ImageDraw.Draw(img)
+        draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=24, fill=(*bg_rgb, clamped_alpha))
     draw_lines(
         img,
         lines,
         pad_x,
         pad_y,
         chosen_font,
-        (255, 255, 255, 255),
+        fg_rgba,
         line_h,
-        stroke=2,
-        stroke_fill=(0, 0, 0, 200),
+        stroke=3 if clamped_alpha < 80 else 2,
+        stroke_fill=(0, 0, 0, 220),
         align="center",
         box_w=w - pad_x * 2,
     )
@@ -621,7 +633,7 @@ def compose_product_slide(
     else:
         canvas = Image.new("RGBA", (width, height), (16, 16, 20, 255))
 
-    frac = min(0.85, max(0.70, float(fg_width_frac)))
+    frac = min(0.95, max(0.70, float(fg_width_frac)))
     fg_w = int(round(width * frac))
     fg_h = int(round(fg_w * sh / max(1, sw)))
     max_fg_h = int(round(height * 0.62))

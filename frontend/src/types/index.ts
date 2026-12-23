@@ -131,6 +131,20 @@ export interface AntiDupConfig {
   seed?: number | null;
 }
 
+export interface OverlayItem {
+  id: string;
+  type: "badge" | "cta_banner" | "price_tag" | "image" | "text";
+  position: Position;
+  start: number;
+  end?: number | null;
+  anchor_seg?: string | null;
+  y_pct?: number | null;
+  text: string;
+  asset_path?: string | null;
+  bg_color: string;
+  text_color: string;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -155,6 +169,9 @@ export interface Project {
   mute_meme_audio_during_tts?: boolean;
   watermark?: string | null;
   anti_dup?: AntiDupConfig | null;
+  card_layout_preset?: "center" | "top_compact" | "bottom_compact" | "visual_subtitle";
+  subtitle_style?: AffiliateSubtitleStyle | null;
+  overlays?: OverlayItem[];
   caption?: string;
   hashtags?: string[];
   keep_posts?: boolean;
@@ -431,6 +448,28 @@ export interface AffiliateVaultItem {
   selected_for_render?: boolean;
 }
 
+export interface AffiliateExtraText {
+  id: string;
+  scene_id: string;
+  text: string;
+  position: "top-center" | "top-left" | "top-right" | "middle-center" | "bottom-center";
+  y_pct?: number | null;
+  bg_color: string;
+  text_color: string;
+}
+
+export interface AffiliateSubtitleStyle {
+  font_size: number;
+  text_color: string;
+  bg_color: string;
+  bg_alpha: number;
+  y_pct: number;
+  show_badge: boolean;
+  badge_bg_color: string;
+  badge_text_color: string;
+  badge_y_pct: number;
+}
+
 export interface AffiliateSceneDraft {
   id: string;
   beat: "hook" | "context" | "fact" | "con" | "cta";
@@ -438,10 +477,14 @@ export interface AffiliateSceneDraft {
   display_text: string;
   tts_text: string;
   voice_role: "narrator" | "comment_male_1" | "comment_female_1";
+  voice_override?: string | null;
   meme_id?: string | null;
   meme_trigger: "after_tts" | "end" | "start";
   sfx_id?: string | null;
   image_rel_path?: string | null;
+  zoom_end?: number;
+  blur_bg?: boolean;
+  fg_width_frac?: number;
 }
 
 export interface AffiliateDraftSummary {
@@ -453,9 +496,18 @@ export interface AffiliateDraftSummary {
     bgm_mood: BgmMood;
     bgm_path?: string | null;
     bgm_volume?: number;
+    sfx_volume?: number;
     auto_ducking?: boolean;
     speed?: number;
+    gap?: number;
+    watermark_override?: string | null;
     cta_text: string;
+    cta_bg_color?: string;
+    cta_text_color?: string;
+    cta_position?: "bottom-left" | "bottom-center" | "bottom-right";
+    cta_y_pct?: number;
+    subtitle_style?: AffiliateSubtitleStyle;
+    extra_texts?: AffiliateExtraText[];
     caption?: string;
     hashtags?: string[];
     scenes: AffiliateSceneDraft[];

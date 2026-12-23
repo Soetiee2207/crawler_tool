@@ -255,17 +255,30 @@ def render_spec(
     card_pngs = []
     badge_pngs = []
     card_boxes: dict[str, tuple[int, int, int, int]] = {}
+    sub_style = spec.subtitle_style
     for i, seg in enumerate(spec.segments):
-        c, xy = placed_card(seg, spec.theme, preset=spec.card_layout_preset, data_root=data_root)
+        c, xy = placed_card(
+            seg,
+            spec.theme,
+            preset=spec.card_layout_preset,
+            data_root=data_root,
+            subtitle_style=sub_style,
+        )
         path = work / f"card_{i:03d}.png"
         c.save(path)
         card_pngs.append((path, xy))
         card_boxes[seg.id] = (xy[0], xy[1], xy[0] + c.width, xy[1] + c.height)
-        if spec.card_layout_preset == "visual_subtitle" and seg.badge and seg.badge.strip():
-            b_img = cards.render_pill_badge(seg.badge.strip())
+        show_badge = True if sub_style is None else bool(sub_style.show_badge)
+        if spec.card_layout_preset == "visual_subtitle" and show_badge and seg.badge and seg.badge.strip():
+            b_img = cards.render_pill_badge(
+                seg.badge.strip(),
+                bg_color=sub_style.badge_bg_color if sub_style else "#111111CC",
+                text_color=sub_style.badge_text_color if sub_style else "#FFFFFF",
+            )
             b_path = work / f"badge_{i:03d}.png"
             b_img.save(b_path)
-            b_xy = ((W - b_img.width) // 2, int(round(H * 0.11)))
+            b_y_pct = sub_style.badge_y_pct if sub_style else 0.11
+            b_xy = ((W - b_img.width) // 2, int(round(H * b_y_pct)))
             badge_pngs.append((b_path, b_xy, shows[i]))
 
     if not preview:

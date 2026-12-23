@@ -24,10 +24,36 @@ class AffiliateSceneDraft(BaseModel):
     display_text: str = Field(description="Phụ đề ngắn tối đa 2 dòng sạch (không che sản phẩm)")
     tts_text: str = Field(description="Văn bản đọc TTS đồng bộ 1-1 với display_text, giữ dấu tiếng Việt rõ ràng, phiên âm giá kiểu '105k' -> 'một trăm lẻ năm nghìn'")
     voice_role: Literal["narrator", "comment_male_1", "comment_female_1"] = "narrator"
+    voice_override: str | None = None
     meme_id: str | None = None
     meme_trigger: Literal["after_tts", "end", "start"] = "after_tts"
     sfx_id: str | None = None
     image_rel_path: str | None = None
+    zoom_end: float = Field(1.08, ge=1.0, le=1.20)
+    blur_bg: bool = True
+    fg_width_frac: float = Field(0.80, ge=0.70, le=0.95)
+
+
+class AffiliateExtraText(BaseModel):
+    id: str = Field(default_factory=new_id)
+    scene_id: str
+    text: str
+    position: Literal["top-center", "top-left", "top-right", "middle-center", "bottom-center"] = "top-center"
+    y_pct: float | None = Field(None, ge=0.05, le=0.88)
+    bg_color: str = "#111111CC"
+    text_color: str = "#FFFFFF"
+
+
+class AffiliateSubtitleStyle(BaseModel):
+    font_size: int = Field(44, ge=30, le=56)
+    text_color: str = "#FFFFFF"
+    bg_color: str = "#0A0A0C"
+    bg_alpha: float = Field(0.65, ge=0.0, le=0.95)
+    y_pct: float = Field(0.68, ge=0.45, le=0.82)
+    show_badge: bool = True
+    badge_bg_color: str = "#111111CC"
+    badge_text_color: str = "#FFFFFF"
+    badge_y_pct: float = Field(0.11, ge=0.06, le=0.25)
 
 
 class AffiliateAiPlan(BaseModel):
@@ -55,9 +81,18 @@ class AffiliateScriptDraft(BaseModel):
     bgm_mood: Literal["funny_upbeat", "drama_tension", "chill", "sad"] = "funny_upbeat"
     bgm_path: str | None = None
     bgm_volume: float = Field(0.16, ge=0.0, le=0.40)
+    sfx_volume: float = Field(0.28, ge=0.0, le=1.0)
     auto_ducking: bool = False
     speed: float = Field(1.06, ge=0.85, le=1.35)
+    gap: float = Field(0.25, ge=0.05, le=1.5)
+    watermark_override: str | None = None
     cta_text: str = ""
+    cta_bg_color: str = "#F59E0BE8"
+    cta_text_color: str = "#111111"
+    cta_position: Literal["bottom-left", "bottom-center", "bottom-right"] = "bottom-left"
+    cta_y_pct: float = Field(0.77, ge=0.65, le=0.86)
+    subtitle_style: AffiliateSubtitleStyle = Field(default_factory=AffiliateSubtitleStyle)
+    extra_texts: list[AffiliateExtraText] = Field(default_factory=list)
     caption: str = ""
     hashtags: list[str] = Field(default_factory=list)
     scenes: list[AffiliateSceneDraft]

@@ -82,6 +82,7 @@ export function EditorPage({
   const memeVideosRef = useRef<Map<string, HTMLVideoElement>>(new Map());
   const audioPoolRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const cardImgCache = useRef<Record<string, HTMLImageElement>>({});
+  const auditionAudioRef = useRef<HTMLAudioElement | null>(null);
   const playClockRef = useRef<{ t0: number; wall0: number }>({ t0: 0, wall0: 0 });
   const tRef = useRef(0);
   tRef.current = t;
@@ -127,6 +128,7 @@ export function EditorPage({
 
   const pauseAllMedia = useCallback(() => {
     bgVideoRef.current?.pause();
+    auditionAudioRef.current?.pause();
     for (const v of memeVideosRef.current.values()) v.pause();
     for (const a of audioPoolRef.current.values()) a.pause();
   }, []);
@@ -470,6 +472,147 @@ export function EditorPage({
     }
   }
 
+  function splitTextMid(text: string): [string, string] {
+    const clean = (text || "").trim();
+    const words = clean.split(/\s+/).filter(Boolean);
+    if (words.length < 4) return [clean, clean];
+    const midChar = Math.floor(clean.length / 2);
+    let bestIdx = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < clean.length; i++) {
+      if (/[.,;!?…]/.test(clean[i])) {
+        const dist = Math.abs(i - midChar);
+        if (dist < bestDist && i > clean.length * 0.2 && i < clean.length * 0.8) {
+          bestDist = dist;
+          bestIdx = i + 1;
+        }
+      }
+    }
+    if (bestIdx > 0) return [clean.slice(0, bestIdx).trim(), clean.slice(bestIdx).trim()];
+    const mid = Math.ceil(words.length / 2);
+    return [words.slice(0, mid).join(" "), words.slice(mid).join(" ")];
+  }
+
+  function addSegment() {
+    if (!project) return;
+    const base = project.segments[0];
+    const segId = Math.random().toString(16).slice(2, 10);
+    const created = {
+      id: segId,
+      post_code: base?.post_code || "",
+      kind: "reply" as const,
+      code: `new_${segId}`,
+      username: base?.username || "threads_user",
+      avatar_path: base?.avatar_path || null,
+      verified: false,
+      display_text: "Nội dung thẻ mới...",
+      read_text: "Nội dung thẻ mới.",
+      voice: project.voice || voices[0]?.id || "",
+      badge: "",
+      hold: 0,
+      scale: 1,
+      dx: 0,
+      dy: 0,
+      crop: [0, 0, 0, 0] as [number, number, number, number],
+    };
+    const idx =
+      sel?.type === "seg"
+        ? project.segments.findIndex((s) => s.id === sel.id)
+        : project.segments.length - 1;
+    const next = [...project.segments];
+    next.splice(Math.max(0, idx + 1), 0, created);
+    update({ ...project, segments: next });
+    setSel({ type: "seg", id: segId });
+  }
+
+  function splitSegment() {
+    if (!project || sel?.type !== "seg") return;
+    const idx = project.segments.findIndex((s) => s.id === sel.id);
+    if (idx < 0) return;
+    const cur = project.segments[idx];
+    const [d1, d2] = splitTextMid(cur.display_text);
+    const [r1, r2] = splitTextMid(cur.read_text || cur.display_text);
+    const secondId = Math.random().toString(16).slice(2, 10);
+    const first = { ...cur, display_text: d1, read_text: r1 };
+    const second = { ...cur, id: secondId, code: `${cur.code}_2`, display_text: d2, read_text: r2 };
+    const next = [...project.segments];
+    next.splice(idx, 1, first, second);
+    update({ ...project, segments: next });
+    setSel({ type: "seg", id: secondId });
+    toast.success("Đã tách đôi thẻ");
+  }
+
+  function mergeSegmentNext() {
+    if (!project || sel?.type !== "seg") return;
+    const idx = project.segments.findIndex((s) => s.id === sel.id);
+    if (idx < 0 || idx >= project.segments.length - 1) return;
+    const cur = project.segments[idx];
+    const nxt = project.segments[idx + 1];
+    const merged = {
+      ...cur,
+      display_text: `${cur.display_text.trim()} ${nxt.display_text.trim()}`.trim(),
+      read_text: `${(cur.read_text || cur.display_text).trim()} ${(nxt.read_text || nxt.display_text).trim()}`.trim(),
+    };
+    const next = [...project.segments];
+    next.splice(idx, 2, merged);
+    update({ ...project, segments: next });
+    toast.success("Đã gộp với thẻ kế tiếp");
+  }
+
+  function moveSegment(dir: -1 | 1) {
+    if (!project || sel?.type !== "seg") return;
+    const idx = project.segments.findIndex((s) => s.id === sel.id);
+    const target = idx + dir;
+    if (idx < 0 || target < 0 || target >= project.segments.length) return;
+    const next = [...project.segments];
+    [next[idx], next[target]] = [next[target], next[idx]];
+    update({ ...project, segments: next });
+  }
+
+  function duplicateSegment() {
+    if (!project || sel?.type !== "seg") return;
+    const idx = project.segments.findIndex((s) => s.id === sel.id);
+    if (idx < 0) return;
+    const dupId = Math.random().toString(16).slice(2, 10);
+    const dup = { ...project.segments[idx], id: dupId };
+    const next = [...project.segments];
+    next.splice(idx + 1, 0, dup);
+    update({ ...project, segments: next });
+    setSel({ type: "seg", id: dupId });
+  }
+
+  const playAudioUrl = useCallback((url: string, volume = 0.5) => {
+    auditionAudioRef.current?.pause();
+    const audio = new Audio(url);
+    audio.volume = Math.max(0, Math.min(1, volume));
+    auditionAudioRef.current = audio;
+    audio.play().catch(() => {});
+  }, []);
+
+  async function playSegmentTts(segId: string) {
+    if (!project) return;
+    const seg = project.segments.find((s) => s.id === segId);
+    if (!seg) return;
+    const text = (seg.read_text || seg.display_text || "").trim();
+    if (!text) return;
+    try {
+      const res = await api.tts({
+        text,
+        voice: seg.voice || project.voice || voices[0]?.id || "",
+        precision: project.precision,
+        normalize: false,
+      });
+      setTtsDurs((prev) => ({ ...prev, [segId]: { url: res.url, dur: res.duration } }));
+      auditionAudioRef.current?.pause();
+      const audio = new Audio(res.url);
+      audio.playbackRate = Math.max(0.75, Math.min(1.5, project.speed || 1.0));
+      auditionAudioRef.current = audio;
+      await audio.play();
+    } catch (e) {
+      toast.error(`Lỗi phát TTS: ${(e as Error).message}`);
+    }
+  }
+
   function addMeme() {
     if (!project || !materials?.memes.length) return;
     const item: MemeItem = {
@@ -615,6 +758,12 @@ export function EditorPage({
           sel={sel}
           onSelect={setSel}
           onUpdate={update}
+          onPlaySegmentTts={playSegmentTts}
+          onPlayAudioUrl={playAudioUrl}
+          onSplitSegment={splitSegment}
+          onMergeSegment={mergeSegmentNext}
+          onMoveSegment={moveSegment}
+          onDuplicateSegment={duplicateSegment}
         />
       </div>
 
@@ -633,6 +782,10 @@ export function EditorPage({
         }}
         pps={pps}
         onPpsChange={setPps}
+        onAddSegment={addSegment}
+        onSplitSegment={splitSegment}
+        onMergeSegment={mergeSegmentNext}
+        onMoveSegment={moveSegment}
         onAddText={addText}
         onAddMeme={addMeme}
         onAddSfx={addSfx}

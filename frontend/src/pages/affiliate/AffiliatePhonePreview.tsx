@@ -1,14 +1,43 @@
-import { useState } from "react";
-import { ChevronLeft, ChevronRight, Eye, Film, ShieldCheck } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ChevronLeft, ChevronRight, Eye, Film, Grid3x3, Pause, Play, ShieldCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import type { AffiliateSceneDraft, AffiliateVaultItem } from "@/types";
+import type {
+  AffiliateExtraText,
+  AffiliateSceneDraft,
+  AffiliateSubtitleStyle,
+  AffiliateVaultItem,
+} from "@/types";
+
+export const DEFAULT_SUBTITLE_STYLE: AffiliateSubtitleStyle = {
+  font_size: 44,
+  text_color: "#FFFFFF",
+  bg_color: "#0A0A0C",
+  bg_alpha: 0.65,
+  y_pct: 0.68,
+  show_badge: true,
+  badge_bg_color: "#111111CC",
+  badge_text_color: "#FFFFFF",
+  badge_y_pct: 0.11,
+};
 
 interface AffiliatePhonePreviewProps {
   scenes: AffiliateSceneDraft[];
   activeSceneIndex: number;
+  sceneProgress?: number; // 0..1 inside active scene for smooth Ken Burns preview
   onSelectScene: (idx: number) => void;
+  playing: boolean;
+  onTogglePlay: () => void;
+  currentTime: number;
+  totalDuration: number;
   ctaText: string;
+  ctaBgColor?: string;
+  ctaTextColor?: string;
+  ctaPosition?: "bottom-left" | "bottom-center" | "bottom-right";
+  ctaYPct?: number;
+  subtitleStyle?: AffiliateSubtitleStyle;
+  extraTexts?: AffiliateExtraText[];
+  watermark?: string;
   priceToday: string;
   reviewImages: AffiliateVaultItem[];
   preset: "visual_subtitle" | "top_compact" | "center" | "bottom_compact";
@@ -24,11 +53,49 @@ function truncateBadge(text: string, maxChars = 28): string {
   return `${(space > 4 ? cut.slice(0, space) : cut).trim()}…`;
 }
 
+function hexToRgba(hex: string, alpha?: number): string {
+  const c = (hex || "").trim().replace(/^#/, "");
+  if (c.length === 8) {
+    const r = parseInt(c.slice(0, 2), 16);
+    const g = parseInt(c.slice(2, 4), 16);
+    const b = parseInt(c.slice(4, 6), 16);
+    const a = alpha !== undefined ? alpha : parseInt(c.slice(6, 8), 16) / 255;
+    return `rgba(${r},${g},${b},${a.toFixed(2)})`;
+  }
+  if (c.length === 6) {
+    const r = parseInt(c.slice(0, 2), 16);
+    const g = parseInt(c.slice(2, 4), 16);
+    const b = parseInt(c.slice(4, 6), 16);
+    return `rgba(${r},${g},${b},${(alpha ?? 1).toFixed(2)})`;
+  }
+  return `rgba(10,10,12,${(alpha ?? 0.65).toFixed(2)})`;
+}
+
+function fmtSec(s: number): string {
+  const safe = Math.max(0, s);
+  const m = Math.floor(safe / 60);
+  const sec = Math.floor(safe % 60);
+  const ds = Math.floor((safe % 1) * 10);
+  return `${m}:${sec.toString().padStart(2, "0")}.${ds}`;
+}
+
 export function AffiliatePhonePreview({
   scenes,
   activeSceneIndex,
+  sceneProgress = 0,
   onSelectScene,
+  playing,
+  onTogglePlay,
+  currentTime,
+  totalDuration,
   ctaText,
+  ctaBgColor = "#F59E0BE8",
+  ctaTextColor = "#111111",
+  ctaPosition = "bottom-left",
+  ctaYPct = 0.77,
+  subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+  extraTexts = [],
+  watermark = "",
   priceToday,
   reviewImages,
   preset,
@@ -37,11 +104,17 @@ export function AffiliatePhonePreview({
 }: AffiliatePhonePreviewProps) {
   const [mode, setMode] = useState<"instant" | "mp4">("instant");
   const [showSafeZone, setShowSafeZone] = useState(true);
+  const [showGrid, setShowGrid] = useState(false);
+
+  // Auto-switch to MP4 tab when a new rendered preview video arrives
+  useEffect(() => {
+    if (previewUrl) setMode("mp4");
+  }, [previewUrl]);
 
   const safeIdx = Math.max(0, Math.min(scenes.length - 1, activeSceneIndex));
   const scene = scenes[safeIdx];
+  const st = { ...DEFAULT_SUBTITLE_STYLE, ...subtitleStyle };
 
-  // Determine whether CTA banner appears on this scene (same rule as build_spec.py)
   const lastCtaIdx = (() => {
     for (let i = scenes.length - 1; i >= 0; i--) {
       if (scenes[i].beat === "cta") return i;
@@ -50,7 +123,6 @@ export function AffiliatePhonePreview({
   })();
   const isCtaScene = safeIdx === lastCtaIdx;
 
-  // Match background image for instant preview
   const matchedImg = (() => {
     if (!scene) return undefined;
     if (scene.image_rel_path) {
@@ -63,14 +135,28 @@ export function AffiliatePhonePreview({
     return undefined;
   })();
 
+  const zoomEnd = scene?.zoom_end ?? 1.08;
+  const blurBg = scene?.blur_bg ?? true;
+  const fgWidthPct = Math.round(Math.min(0.95, Math.max(0.7, scene?.fg_width_frac ?? 0.8)) * 100);
+  const liveScale = 1 + (zoomEnd - 1) * Math.min(1, Math.max(0, sceneProgress));
+
   const displayCta =
     ctaText.trim() || `👇 Nhấn giỏ hàng góc trái — Nay còn ${priceToday.trim() || "..."}`;
   const badgeText = truncateBadge(scene?.label || (priceToday ? `Giá hôm nay: ${priceToday}` : ""), 28);
+  const sceneExtraTexts = scene ? extraTexts.filter((et) => et.scene_id === scene.id && et.text.trim()) : [];
+
+  const subFontPx = Math.max(8, Math.round((st.font_size / 44) * 11));
+  const ctaAlignClass =
+    ctaPosition === "bottom-center"
+      ? "left-1/2 -translate-x-1/2"
+      : ctaPosition === "bottom-right"
+      ? "right-2.5"
+      : "left-2.5";
 
   return (
     <div className="space-y-2">
-      {/* Mode switcher + Safe zone toggle */}
-      <div className="flex items-center justify-between gap-1.5">
+      {/* Mode switcher + guides */}
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="inline-flex rounded-md border bg-muted/40 p-0.5 text-[11px]">
           <button
             type="button"
@@ -79,7 +165,7 @@ export function AffiliatePhonePreview({
               mode === "instant" ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"
             }`}
           >
-            <Eye className="h-3 w-3" /> Bố cục tức thì
+            <Eye className="h-3 w-3" /> Live Stage
           </button>
           <button
             type="button"
@@ -94,16 +180,28 @@ export function AffiliatePhonePreview({
         </div>
 
         {mode === "instant" && (
-          <Button
-            type="button"
-            size="sm"
-            variant={showSafeZone ? "secondary" : "ghost"}
-            className="h-7 px-2 text-[10px]"
-            onClick={() => setShowSafeZone((v) => !v)}
-            title="Hiện/ẩn lưới vùng an toàn TikTok"
-          >
-            <ShieldCheck className="h-3 w-3 mr-1" /> Vùng an toàn
-          </Button>
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              size="sm"
+              variant={showSafeZone ? "secondary" : "ghost"}
+              className="h-7 px-1.5 text-[10px]"
+              onClick={() => setShowSafeZone((v) => !v)}
+              title="Hiện/ẩn vùng an toàn TikTok"
+            >
+              <ShieldCheck className="h-3 w-3" />
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={showGrid ? "secondary" : "ghost"}
+              className="h-7 px-1.5 text-[10px]"
+              onClick={() => setShowGrid((v) => !v)}
+              title="Hiện/ẩn lưới căn giữa"
+            >
+              <Grid3x3 className="h-3 w-3" />
+            </Button>
+          </div>
         )}
       </div>
 
@@ -112,31 +210,49 @@ export function AffiliatePhonePreview({
         <video src={previewUrl} controls className="w-full rounded-lg border bg-black aspect-[9/16]" />
       ) : (
         <div className="relative w-full aspect-[9/16] rounded-xl border border-zinc-800 bg-zinc-950 overflow-hidden select-none shadow-inner">
-          {/* Blurred background + crisp centered product image */}
+          {/* Background + centered product image with Ken Burns scale */}
           {matchedImg ? (
-            <>
-              <img
-                src={matchedImg}
-                alt=""
-                className="absolute inset-0 h-full w-full object-cover blur-xl scale-110 opacity-65"
-              />
-              <div className="absolute inset-0 bg-black/25" />
-              <div className="absolute inset-x-[10%] top-[16%] bottom-[38%] flex items-center justify-center">
+            <div
+              className="absolute inset-0 transition-transform duration-100 ease-linear"
+              style={{ transform: `scale(${liveScale.toFixed(4)})` }}
+            >
+              {blurBg && (
+                <>
+                  <img
+                    src={matchedImg}
+                    alt=""
+                    className="absolute inset-0 h-full w-full object-cover blur-xl scale-110 opacity-65"
+                  />
+                  <div className="absolute inset-0 bg-black/25" />
+                </>
+              )}
+              <div className="absolute inset-x-0 top-[16%] bottom-[38%] flex items-center justify-center">
                 <img
                   src={matchedImg}
                   alt={productName}
-                  className="max-h-full max-w-full rounded-xl object-contain shadow-2xl border border-white/10"
+                  style={{ width: `${fgWidthPct}%` }}
+                  className="max-h-full rounded-xl object-contain shadow-2xl border border-white/10"
                 />
               </div>
-            </>
+            </div>
           ) : (
             <div className="absolute inset-0 flex flex-col items-center justify-center text-zinc-500 px-6 text-center text-[11px]">
               Chưa có ảnh xem trước.
-              <span className="mt-1 opacity-75">Khi xuất video sẽ dùng B-roll Vault hoặc ảnh Bước 2.</span>
+              <span className="mt-1 opacity-75">Khi xuất sẽ dùng B-roll Vault hoặc ảnh Bước 2.</span>
             </div>
           )}
 
-          {/* TikTok safe zone overlays */}
+          {/* Alignment grid */}
+          {showGrid && (
+            <div className="pointer-events-none absolute inset-0">
+              <div className="absolute inset-y-0 left-1/2 w-px bg-white/20" />
+              <div className="absolute inset-x-0 top-1/2 h-px bg-white/20" />
+              <div className="absolute inset-y-0 left-1/3 w-px bg-white/10" />
+              <div className="absolute inset-y-0 left-2/3 w-px bg-white/10" />
+            </div>
+          )}
+
+          {/* TikTok safe zones */}
           {showSafeZone && (
             <>
               <div className="pointer-events-none absolute inset-x-0 top-0 h-[9%] border-b border-dashed border-cyan-400/50 bg-cyan-500/10 flex items-end justify-center pb-0.5">
@@ -148,20 +264,40 @@ export function AffiliatePhonePreview({
             </>
           )}
 
-          {/* Visual-First Layout Preview */}
+          {/* Layout preview */}
           {preset === "visual_subtitle" ? (
             <>
-              {badgeText && (
-                <div className="absolute inset-x-4 top-[11%] flex justify-center">
-                  <div className="rounded-full bg-zinc-950/80 border border-white/25 px-3 py-1 text-[10px] font-bold text-white shadow-md max-w-[92%] truncate">
+              {st.show_badge && badgeText && (
+                <div
+                  className="absolute inset-x-4 flex justify-center -translate-y-1/2"
+                  style={{ top: `${Math.round(st.badge_y_pct * 100)}%` }}
+                >
+                  <div
+                    className="rounded-full border border-white/25 px-3 py-1 text-[10px] font-bold shadow-md max-w-[92%] truncate"
+                    style={{
+                      backgroundColor: hexToRgba(st.badge_bg_color),
+                      color: st.badge_text_color || "#FFFFFF",
+                    }}
+                  >
                     {badgeText}
                   </div>
                 </div>
               )}
 
               {scene && (
-                <div className="absolute inset-x-3 top-[64%] bottom-[26%] flex items-center justify-center">
-                  <div className="rounded-xl bg-black/65 px-3 py-1.5 text-center text-[11px] leading-snug font-bold text-white shadow-lg line-clamp-2 max-w-[96%]">
+                <div
+                  className="absolute inset-x-3 flex justify-center -translate-y-1/2"
+                  style={{ top: `${Math.round(st.y_pct * 100)}%` }}
+                >
+                  <div
+                    className="rounded-xl px-3 py-1.5 text-center leading-snug font-bold shadow-lg line-clamp-2 max-w-[96%]"
+                    style={{
+                      fontSize: `${subFontPx}px`,
+                      backgroundColor: st.bg_alpha > 0 ? hexToRgba(st.bg_color, st.bg_alpha) : "transparent",
+                      color: st.text_color || "#FFFFFF",
+                      textShadow: st.bg_alpha < 0.35 ? "0 1px 4px rgba(0,0,0,0.95)" : undefined,
+                    }}
+                  >
                     {scene.display_text || "Nhập phụ đề cảnh này..."}
                   </div>
                 </div>
@@ -191,50 +327,113 @@ export function AffiliatePhonePreview({
             </div>
           )}
 
+          {/* Extra free-text overlays */}
+          {sceneExtraTexts.map((et) => {
+            const topPct =
+              et.y_pct != null
+                ? Math.round(et.y_pct * 100)
+                : et.position.startsWith("top")
+                ? 22
+                : et.position.startsWith("middle")
+                ? 48
+                : 82;
+            const alignCls = et.position.endsWith("left")
+              ? "left-3"
+              : et.position.endsWith("right")
+              ? "right-3"
+              : "left-1/2 -translate-x-1/2";
+            return (
+              <div
+                key={et.id}
+                className={`absolute ${alignCls} max-w-[80%] rounded-md border border-white/25 px-2 py-0.5 text-[9px] font-bold shadow-md truncate`}
+                style={{
+                  top: `${topPct}%`,
+                  backgroundColor: hexToRgba(et.bg_color),
+                  color: et.text_color || "#FFFFFF",
+                }}
+              >
+                {et.text}
+              </div>
+            );
+          })}
+
           {/* Final-scene CTA banner only on last CTA scene */}
           {isCtaScene && (
-            <div className="absolute left-2.5 top-[77%] max-w-[82%]">
-              <div className="rounded-lg bg-amber-500/95 text-zinc-950 border border-white/30 px-2.5 py-1 text-[9.5px] font-extrabold shadow-lg truncate">
+            <div
+              className={`absolute ${ctaAlignClass} max-w-[84%]`}
+              style={{ top: `${Math.round(ctaYPct * 100)}%` }}
+            >
+              <div
+                className="rounded-lg border border-white/30 px-2.5 py-1 text-[9.5px] font-extrabold shadow-lg truncate"
+                style={{
+                  backgroundColor: hexToRgba(ctaBgColor),
+                  color: ctaTextColor || "#111111",
+                }}
+              >
                 {displayCta}
               </div>
+            </div>
+          )}
+
+          {/* Watermark */}
+          {watermark && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-[13%] flex justify-center">
+              <span className="text-[9px] font-bold text-white/55 drop-shadow">{watermark}</span>
             </div>
           )}
         </div>
       )}
 
-      {/* Scene scrubber */}
+      {/* Playback controls + scene scrubber */}
       {scenes.length > 0 && mode === "instant" && (
-        <div className="flex items-center justify-between gap-2 text-[11px]">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="h-7 px-2"
-            disabled={safeIdx <= 0}
-            onClick={() => onSelectScene(safeIdx - 1)}
-          >
-            <ChevronLeft className="h-3.5 w-3.5" /> Trước
-          </Button>
-          <div className="flex items-center gap-1.5">
-            <Badge variant="outline" className="text-[10px]">
-              Cảnh {safeIdx + 1}/{scenes.length}
-            </Badge>
-            {scene && (
-              <Badge variant={isCtaScene ? "default" : "secondary"} className="text-[10px]">
-                {scene.beat}
-              </Badge>
-            )}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-1.5 text-[11px]">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 px-2"
+              disabled={safeIdx <= 0}
+              onClick={() => onSelectScene(safeIdx - 1)}
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={playing ? "destructive" : "default"}
+              className="h-7 px-3 text-[11px] flex-1"
+              onClick={onTogglePlay}
+            >
+              {playing ? <Pause className="h-3 w-3 mr-1" /> : <Play className="h-3 w-3 mr-1" />}
+              {playing ? "Tạm dừng" : "Phát Storyboard"}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 px-2"
+              disabled={safeIdx >= scenes.length - 1}
+              onClick={() => onSelectScene(safeIdx + 1)}
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </Button>
           </div>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="h-7 px-2"
-            disabled={safeIdx >= scenes.length - 1}
-            onClick={() => onSelectScene(safeIdx + 1)}
-          >
-            Sau <ChevronRight className="h-3.5 w-3.5" />
-          </Button>
+          <div className="flex items-center justify-between text-[10px] text-muted-foreground tabular-nums px-0.5">
+            <span>
+              {fmtSec(currentTime)} / {fmtSec(totalDuration)}
+            </span>
+            <span className="flex items-center gap-1">
+              <Badge variant="outline" className="text-[9px] px-1 py-0">
+                Cảnh {safeIdx + 1}/{scenes.length}
+              </Badge>
+              {scene && (
+                <Badge variant={isCtaScene ? "default" : "secondary"} className="text-[9px] px-1 py-0">
+                  {scene.beat}
+                </Badge>
+              )}
+            </span>
+          </div>
         </div>
       )}
     </div>

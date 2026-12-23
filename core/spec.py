@@ -191,6 +191,18 @@ class AntiDupConfig(BaseModel):
     seed: int | None = None
 
 
+class SubtitleStyle(BaseModel):
+    font_size: int = Field(44, ge=30, le=56)
+    text_color: str = "#FFFFFF"
+    bg_color: str = "#0A0A0C"
+    bg_alpha: float = Field(0.65, ge=0.0, le=0.95)
+    y_pct: float = Field(0.68, ge=0.45, le=0.82)
+    show_badge: bool = True
+    badge_bg_color: str = "#111111CC"
+    badge_text_color: str = "#FFFFFF"
+    badge_y_pct: float = Field(0.11, ge=0.06, le=0.25)
+
+
 class RenderSpec(BaseModel):
     """Neutral schema v1.0 shared across vertical video pipelines."""
 
@@ -204,6 +216,7 @@ class RenderSpec(BaseModel):
     music: list[MusicItem] = []
     background: BackgroundSpec
     card_layout_preset: CardLayoutPreset = "center"
+    subtitle_style: SubtitleStyle | None = None
     overlays: list[OverlayItem] = []
     voice: str = Field(default_factory=lambda: tts.get_default_voice())
     precision: Literal["fp32", "int8"] = "fp32"

@@ -1,4 +1,4 @@
-import { Minus, Plus, Maximize2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Maximize2, Merge, Minus, Music, Plus, Scissors } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import type { ComputedTimeline } from "@/lib/timeline";
@@ -14,6 +14,10 @@ interface TimelinePanelProps {
   onSeek: (nextT: number) => void;
   pps: number;
   onPpsChange: (next: number) => void;
+  onAddSegment: () => void;
+  onSplitSegment: () => void;
+  onMergeSegment: () => void;
+  onMoveSegment: (dir: -1 | 1) => void;
   onAddText: () => void;
   onAddMeme: () => void;
   onAddSfx: () => void;
@@ -28,21 +32,71 @@ export function TimelinePanel({
   onSeek,
   pps,
   onPpsChange,
+  onAddSegment,
+  onSplitSegment,
+  onMergeSegment,
+  onMoveSegment,
   onAddText,
   onAddMeme,
   onAddSfx,
 }: TimelinePanelProps) {
   const totalWidth = Math.max(600, Math.ceil(timeline.total * pps));
+  const segIdx = sel?.type === "seg" ? project.segments.findIndex((s) => s.id === sel.id) : -1;
 
   function handleFit() {
     const target = Math.max(12, Math.min(72, Math.floor(900 / Math.max(1, timeline.total))));
     onPpsChange(target);
   }
 
+  function handleRulerPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    const el = e.currentTarget;
+    const seekAt = (clientX: number) => {
+      const rect = el.getBoundingClientRect();
+      onSeek(Math.max(0, Math.min(timeline.total, (clientX - rect.left) / pps)));
+    };
+    seekAt(e.clientX);
+    const onMove = (ev: PointerEvent) => seekAt(ev.clientX);
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }
+
   return (
     <Card>
       <CardContent className="p-3 space-y-2">
-        <div className="flex flex-wrap items-center gap-2 pb-2 border-b">
+        <div className="flex flex-wrap items-center gap-1.5 pb-2 border-b">
+          <Button size="xs" variant="outline" onClick={onAddSegment} title="Thêm thẻ mới">
+            <Plus className="h-3 w-3" /> Thẻ
+          </Button>
+          <Button size="xs" variant="outline" disabled={segIdx < 0} onClick={onSplitSegment} title="Tách đôi thẻ">
+            <Scissors className="h-3 w-3" /> Tách
+          </Button>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={segIdx < 0 || segIdx >= project.segments.length - 1}
+            onClick={onMergeSegment}
+            title="Gộp với thẻ sau"
+          >
+            <Merge className="h-3 w-3" /> Gộp
+          </Button>
+          <Button size="icon" variant="ghost" className="h-6 w-6" disabled={segIdx <= 0} onClick={() => onMoveSegment(-1)} title="Đưa thẻ lên">
+            <ArrowUp className="h-3 w-3" />
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
+            className="h-6 w-6"
+            disabled={segIdx < 0 || segIdx >= project.segments.length - 1}
+            onClick={() => onMoveSegment(1)}
+            title="Đưa thẻ xuống"
+          >
+            <ArrowDown className="h-3 w-3" />
+          </Button>
+          <span className="h-4 w-px bg-border mx-0.5" />
           <Button size="xs" variant="outline" onClick={onAddText}>
             <Plus className="h-3 w-3" /> Chữ
           </Button>
@@ -91,16 +145,14 @@ export function TimelinePanel({
             <div className="h-7 flex items-center">Meme</div>
             <div className="h-7 flex items-center">SFX</div>
             <div className="h-7 flex items-center">Chữ</div>
+            <div className="h-6 flex items-center gap-1"><Music className="h-3 w-3" /> BGM</div>
           </div>
 
           <div className="flex-1 overflow-x-auto pb-1">
             <div className="relative space-y-1.5" style={{ width: totalWidth }}>
               <div
                 className="h-4 border-b relative cursor-pointer select-none"
-                onClick={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  onSeek(Math.max(0, Math.min(timeline.total, (e.clientX - rect.left) / pps)));
-                }}
+                onPointerDown={handleRulerPointerDown}
               >
                 {Array.from({ length: Math.ceil(timeline.total / 5) + 1 }, (_, i) => i * 5).map((sec) => (
                   <span
@@ -217,10 +269,25 @@ export function TimelinePanel({
                 })}
               </div>
 
+              <div className="relative h-6 rounded bg-muted/30 flex items-center">
+                {project.music[0] ? (
+                  <div className="h-5 w-full rounded bg-indigo-500/20 border border-indigo-400/40 px-2 flex items-center text-[10px] text-indigo-700 dark:text-indigo-200 truncate">
+                    {project.music[0].path.split("/").pop()} · {Math.round((project.music[0].volume ?? 0.2) * 100)}%
+                    {project.auto_ducking ? " (tự giảm)" : " (chạy đều)"}
+                  </div>
+                ) : (
+                  <div className="h-5 w-full rounded border border-dashed border-border px-2 flex items-center text-[10px] text-muted-foreground">
+                    Chưa chọn nhạc nền
+                  </div>
+                )}
+              </div>
+
               <div
                 className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-primary z-10"
                 style={{ left: t * pps }}
-              />
+              >
+                <span className="block h-2.5 w-2.5 -ml-[4px] rounded-full bg-primary" />
+              </div>
             </div>
           </div>
         </div>
