@@ -67,7 +67,7 @@ def build_render_spec(
     *,
     draft: AffiliateScriptDraft | None = None,
     card_layout_preset: CardLayoutPreset = "visual_subtitle",
-    speed: float = 1.06,
+    speed: float | None = None,
     voice: str | None = None,
     base_dir: Path | None = None,
 ) -> RenderSpec:
@@ -83,6 +83,7 @@ def build_render_spec(
     if not active_draft.confirmed_price_today.strip():
         raise PriceNotConfirmedError("Bắt buộc xác nhận 'Giá hôm nay' trước khi render video Affiliate.")
 
+    eff_speed = float(speed if speed is not None else active_draft.speed)
     cfg = app_config.load_config()
     paths = get_product_paths(product_id, base_dir=base_dir)
     media_root = paths.media_dir.resolve()
@@ -110,7 +111,7 @@ def build_render_spec(
             if chosen_img is None:
                 chosen_img = avail_images[idx % len(avail_images)]
             words = max(4, len((sc.tts_text or sc.display_text).split()))
-            est_dur = round(max(2.6, min(6.5, words / (3.0 * max(0.9, speed)) + 0.6)), 2)
+            est_dur = round(max(2.6, min(6.5, words / (3.0 * max(0.9, eff_speed)) + 0.6)), 2)
             slides.append(
                 ImageSlideItem(
                     path=str(chosen_img),
@@ -221,10 +222,17 @@ def build_render_spec(
                 )
 
     music_items: list[MusicItem] = []
-    if active_draft.bgm_path:
+    if active_draft.bgm_path and float(active_draft.bgm_volume) > 0:
         try:
             media.safe_material(active_draft.bgm_path, "music")
-            music_items.append(MusicItem(path=active_draft.bgm_path, start=0.0, end=None, volume=0.22))
+            music_items.append(
+                MusicItem(
+                    path=active_draft.bgm_path,
+                    start=0.0,
+                    end=None,
+                    volume=float(active_draft.bgm_volume),
+                )
+            )
         except Exception:
             pass
 
@@ -263,10 +271,10 @@ def build_render_spec(
         overlays=overlays,
         voice=default_voice,
         precision="fp32",
-        speed=speed,
+        speed=eff_speed,
         gap=0.25,
         theme=cfg.default_theme,
-        auto_ducking=cfg.auto_ducking,
+        auto_ducking=bool(active_draft.auto_ducking),
         lock_meme_duration=True,
         wait_for_memes=True,
         hide_card_during_meme=False,

@@ -20,7 +20,7 @@ class AppConfig(BaseModel):
     ai_effort: Literal["low", "medium", "high"] = "low"
     ai_timeout: int = 90
     default_theme: Literal["light", "dark"] = "light"
-    auto_ducking: bool = True
+    auto_ducking: bool = False
     default_voice: str = ""
     anti_dup_enabled: bool = True
     anti_dup_hflip: bool = False

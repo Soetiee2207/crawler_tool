@@ -12,6 +12,8 @@ import type {
   AffiliateProduct,
   AffiliateProductDetail,
   AffiliateVaultItem,
+  MaterialsBundle,
+  SfxAsset,
   VoiceInfo,
 } from "@/types";
 import { IngestStep } from "./IngestStep";
@@ -22,6 +24,8 @@ import { formatTrimInput, VaultStep } from "./VaultStep";
 interface AffiliatePageProps {
   voices: VoiceInfo[];
   defaultVoice: string;
+  music: MaterialsBundle["music"];
+  sfxAssets: SfxAsset[];
   onRenderStarted: () => void;
 }
 
@@ -36,7 +40,7 @@ function parseTrimInput(raw: string): [number, number][] {
   return ranges;
 }
 
-export function AffiliatePage({ voices, defaultVoice, onRenderStarted }: AffiliatePageProps) {
+export function AffiliatePage({ voices, defaultVoice, music, sfxAssets, onRenderStarted }: AffiliatePageProps) {
   const [products, setProducts] = useState<AffiliateProduct[]>([]);
   const [selectedPid, setSelectedPid] = useState("");
   const [detail, setDetail] = useState<AffiliateProductDetail | null>(null);
@@ -433,6 +437,8 @@ export function AffiliatePage({ voices, defaultVoice, onRenderStarted }: Affilia
               <ScriptRenderStep
                 draftSummary={draftSummary}
                 reviewImages={reviewImages}
+                music={music}
+                sfxAssets={sfxAssets}
                 extraNote={extraNote}
                 onExtraNoteChange={setExtraNote}
                 directing={directing}

@@ -54,6 +54,9 @@ class AffiliateScriptDraft(BaseModel):
     title: str
     bgm_mood: Literal["funny_upbeat", "drama_tension", "chill", "sad"] = "funny_upbeat"
     bgm_path: str | None = None
+    bgm_volume: float = Field(0.16, ge=0.0, le=0.40)
+    auto_ducking: bool = False
+    speed: float = Field(1.06, ge=0.85, le=1.35)
     cta_text: str = ""
     caption: str = ""
     hashtags: list[str] = Field(default_factory=list)

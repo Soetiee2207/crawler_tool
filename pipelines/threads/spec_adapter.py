@@ -45,7 +45,7 @@ class Project(BaseModel):
     gap: float = Field(0.30, ge=0, le=5)
     silent: float = Field(SILENT_SEGMENT, ge=0.1, le=60)
     theme: Literal["light", "dark"] = "light"
-    auto_ducking: bool = True
+    auto_ducking: bool = False
     lock_meme_duration: bool = True
     wait_for_memes: bool = True
     hide_card_during_meme: bool = False

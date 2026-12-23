@@ -439,6 +439,68 @@ class AffiliateExtensionImportTests(unittest.TestCase):
             self.assertIn("105 nghìn", scenes[0]["tts_text"])
             self.assertIn("105 nghìn", scenes[2]["tts_text"])
 
+    def test_constant_bgm_defaults_and_draft_audio_overrides(self):
+        from core.config import AppConfig
+        from core.spec import RenderSpec
+        from pipelines.affiliate.fusion_director import load_draft
+
+        # 1) Global defaults: auto_ducking is OFF so BGM plays evenly without voice pumping
+        self.assertFalse(AppConfig().auto_ducking)
+        dummy_spec = RenderSpec(
+            schema_version="1.0",
+            project_id="p_dummy",
+            title="t",
+            segments=[],
+            background={"type": "random_loop", "path": "x.mp4", "start": 0.0},
+        )
+        self.assertFalse(dummy_spec.auto_ducking)
+
+        # 2) Backward-compatible loading of legacy draft JSON without bgm_volume/auto_ducking/speed
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            base = Path(tmp)
+            paths = get_product_paths("sp_audio_cfg", base_dir=base)
+            paths.ensure_dirs()
+            (paths.review_images_dir / "p1.jpg").write_bytes(_make_jpeg_bytes())
+
+            legacy_json = {
+                "schema_version": "1.0",
+                "product_id": "sp_audio_cfg",
+                "product_name": "Tai nghe Bluetooth",
+                "confirmed_price_today": "199k",
+                "title": "Review tai nghe",
+                "bgm_mood": "chill",
+                "bgm_path": "bgm_test.mp3",
+                "cta_text": "👇 Giỏ hàng góc trái — 199k",
+                "scenes": [
+                    {
+                        "id": "s1",
+                        "beat": "cta",
+                        "label": "Giá 199k",
+                        "display_text": "Âm bass ổn áp trong tầm giá.",
+                        "tts_text": "Âm bass ổn áp trong tầm giá.",
+                    }
+                ],
+            }
+            paths.script_draft_json.write_text(json.dumps(legacy_json, ensure_ascii=False), encoding="utf-8")
+            loaded = load_draft("sp_audio_cfg", base_dir=base)
+            self.assertIsNotNone(loaded)
+            self.assertFalse(loaded.auto_ducking)
+            self.assertAlmostEqual(loaded.bgm_volume, 0.16)
+            self.assertAlmostEqual(loaded.speed, 1.06)
+
+            # Custom overrides propagate directly into RenderSpec
+            loaded.bgm_volume = 0.24
+            loaded.speed = 1.12
+            loaded.auto_ducking = False
+            save_draft(loaded, base_dir=base)
+
+            with mock.patch("pipelines.affiliate.review.build_spec.media.safe_material", return_value=Path("bgm_test.mp3")):
+                spec = build_render_spec("sp_audio_cfg", base_dir=base)
+            self.assertFalse(spec.auto_ducking)
+            self.assertAlmostEqual(spec.speed, 1.12)
+            self.assertEqual(len(spec.music), 1)
+            self.assertAlmostEqual(spec.music[0].volume, 0.24)
+
 
 if __name__ == "__main__":
     unittest.main()

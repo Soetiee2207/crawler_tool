@@ -452,6 +452,9 @@ export interface AffiliateDraftSummary {
     title: string;
     bgm_mood: BgmMood;
     bgm_path?: string | null;
+    bgm_volume?: number;
+    auto_ducking?: boolean;
+    speed?: number;
     cta_text: string;
     caption?: string;
     hashtags?: string[];
