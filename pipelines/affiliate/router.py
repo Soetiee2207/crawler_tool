@@ -124,7 +124,7 @@ class AffiliateDirectRequest(BaseModel):
 
 
 class AffiliateRenderRequest(BaseModel):
-    card_layout_preset: CardLayoutPreset = "top_compact"
+    card_layout_preset: CardLayoutPreset = "visual_subtitle"
     voice: str | None = None
 
 
@@ -562,10 +562,19 @@ def create_router(jobs: JobManager | None = None, base_dir: Path | None = None) 
             raise HTTPException(400, str(e))
         return {"url": f"/preview/{out_path.name}?v={int(time.time())}", "duration": duration}
 
-    def _submit_affiliate_render(pid: str, card_layout_preset: CardLayoutPreset, voice: str | None = None):
+    def _submit_affiliate_render(
+        pid: str,
+        card_layout_preset: CardLayoutPreset,
+        voice: str | None = None,
+    ):
         from .review import build_render_spec
 
-        spec = build_render_spec(pid, card_layout_preset=card_layout_preset, voice=voice, base_dir=base_dir)
+        spec = build_render_spec(
+            pid,
+            card_layout_preset=card_layout_preset,
+            voice=voice,
+            base_dir=base_dir,
+        )
         prefetch_items = [
             (seg.read_text.strip(), seg.voice or spec.voice, spec.precision)
             for seg in spec.segments
@@ -601,7 +610,7 @@ def create_router(jobs: JobManager | None = None, base_dir: Path | None = None) 
         "affiliate_render",
         lambda p: _submit_affiliate_render(
             p["product_id"],
-            p.get("card_layout_preset", "top_compact"),
+            p.get("card_layout_preset", "visual_subtitle"),
             p.get("voice"),
         ),
     )
@@ -610,7 +619,11 @@ def create_router(jobs: JobManager | None = None, base_dir: Path | None = None) 
     def affiliate_render(product_id: str, req: AffiliateRenderRequest):
         pid = safe_product_id(product_id)
         try:
-            job = _submit_affiliate_render(pid, req.card_layout_preset, req.voice)
+            job = _submit_affiliate_render(
+                pid,
+                req.card_layout_preset,
+                req.voice,
+            )
         except (NoApprovedBrollError, PriceNotConfirmedError, ValueError) as e:
             raise HTTPException(400, str(e))
         return job_mgr.get(job.id)

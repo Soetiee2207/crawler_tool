@@ -78,6 +78,15 @@ def placed_card(
     preset: CardLayoutPreset = "center",
     data_root: Path | None = None,
 ) -> tuple[Image.Image, tuple[int, int]]:
+    if preset == "visual_subtitle":
+        clean_text = sanitizer.sanitize_display_text(seg.display_text)
+        img = cards.render_clean_subtitle(clean_text)
+        # Safe lower subtitle zone: y ≈ 64–74% (above bottom 22% platform description/cart bar)
+        zone_top = int(round(H * 0.64))
+        zone_bottom = int(round(H * 0.74))
+        y = max(zone_top, min(zone_bottom - img.height, (zone_top + zone_bottom - img.height) // 2))
+        x = (W - img.width) // 2
+        return img, (x, y)
     img = card_image(seg, theme, data_root=data_root)
     x, y = card_xy(img, seg, preset=preset)
     l, t, r, b = seg.crop
@@ -96,6 +105,9 @@ def text_xy(img: Image.Image, position: str) -> tuple[int, int]:
 def overlay_xy(img: Image.Image, ov: OverlayItem) -> tuple[int, int]:
     row, col = ov.position.split("-")
     x = {"left": 48, "center": (W - img.width) // 2, "right": W - img.width - 48}[col]
+    if ov.y_pct is not None:
+        y = max(24, min(H - img.height - 24, int(round(H * ov.y_pct))))
+        return x, y
     if row == "top":
         y = 92
     elif row == "middle":

@@ -8,6 +8,8 @@ import { NativeSelect } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import type { AffiliateDraftSummary, AffiliateVaultItem, VoiceInfo } from "@/types";
 
+type LayoutPreset = "visual_subtitle" | "top_compact" | "center" | "bottom_compact";
+
 interface ScriptRenderStepProps {
   draftSummary: AffiliateDraftSummary | null;
   reviewImages: AffiliateVaultItem[];
@@ -15,8 +17,8 @@ interface ScriptRenderStepProps {
   onExtraNoteChange: (v: string) => void;
   directing: boolean;
   savingDraft: boolean;
-  preset: "top_compact" | "center" | "bottom_compact";
-  onPresetChange: (p: "top_compact" | "center" | "bottom_compact") => void;
+  preset: LayoutPreset;
+  onPresetChange: (p: LayoutPreset) => void;
   voices: VoiceInfo[];
   voice: string;
   defaultVoice: string;
@@ -57,7 +59,12 @@ export function ScriptRenderStep({
   onPreview,
   onRender,
 }: ScriptRenderStepProps) {
-  const canRender = approvedCount > 0 && priceToday.trim().length > 0 && !!draftSummary;
+  const hasBgReady = approvedCount > 0 || reviewImages.length > 0;
+  const canRender = hasBgReady && priceToday.trim().length > 0 && !!draftSummary;
+
+  const femaleVoices = voices.filter((v) => /female|nữ|nu/i.test(v.gender || ""));
+  const maleVoices = voices.filter((v) => /male|nam/i.test(v.gender || "") && !/female/i.test(v.gender || ""));
+  const otherVoices = voices.filter((v) => !femaleVoices.includes(v) && !maleVoices.includes(v));
 
   return (
     <div className="space-y-3">
@@ -216,9 +223,15 @@ export function ScriptRenderStep({
                   <span>Số từ / Thời lượng:</span>
                   <strong>{draftSummary.stats.word_count} từ (~{draftSummary.stats.estimated_duration}s)</strong>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span>B-roll đã duyệt:</span>
-                  <Badge variant={approvedCount > 0 ? "success" : "destructive"}>{approvedCount} clip</Badge>
+                <div className="flex items-center justify-between gap-2">
+                  <span>Nền sản phẩm 9:16:</span>
+                  {approvedCount > 0 ? (
+                    <Badge variant="success">{approvedCount} video B-roll</Badge>
+                  ) : reviewImages.length > 0 ? (
+                    <Badge variant="secondary">{reviewImages.length} ảnh (Ken Burns)</Badge>
+                  ) : (
+                    <Badge variant="destructive">Thiếu ảnh/video</Badge>
+                  )}
                 </div>
                 <div className="flex items-center justify-between">
                   <span>Giá hôm nay:</span>
@@ -226,16 +239,18 @@ export function ScriptRenderStep({
                     {priceToday.trim() || "Chưa xác nhận"}
                   </Badge>
                 </div>
+
                 <div>
-                  <label className="text-muted-foreground">Vị trí thẻ trên B-roll</label>
+                  <label className="text-muted-foreground">Bố cục hiển thị</label>
                   <NativeSelect
                     value={preset}
-                    onChange={(e) => onPresetChange(e.target.value as "top_compact" | "center" | "bottom_compact")}
+                    onChange={(e) => onPresetChange(e.target.value as LayoutPreset)}
                     className="mt-1 h-8 text-xs"
                   >
-                    <option value="top_compact">Trên gọn (top_compact)</option>
-                    <option value="center">Giữa (center)</option>
-                    <option value="bottom_compact">Dưới gọn (bottom_compact)</option>
+                    <option value="visual_subtitle">Visual-First bán hàng (khuyên dùng)</option>
+                    <option value="top_compact">Thẻ gọn trên (top_compact)</option>
+                    <option value="center">Thẻ giữa (center)</option>
+                    <option value="bottom_compact">Thẻ gọn dưới (bottom_compact)</option>
                   </NativeSelect>
                 </div>
 
@@ -247,17 +262,42 @@ export function ScriptRenderStep({
                     className="mt-1 h-8 text-xs"
                   >
                     <option value="">Mặc định ({defaultVoice || "tự động"})</option>
-                    {voices.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.label}
-                      </option>
-                    ))}
+                    {femaleVoices.length > 0 && (
+                      <optgroup label="Giọng Nữ — Thời trang / Mỹ phẩm">
+                        {femaleVoices.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            [Nữ] {v.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {maleVoices.length > 0 && (
+                      <optgroup label="Giọng Nam — Công nghệ / Gia dụng">
+                        {maleVoices.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            [Nam] {v.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {otherVoices.length > 0 && (
+                      <optgroup label="Giọng khác">
+                        {otherVoices.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </NativeSelect>
+                  <div className="mt-1 text-[10px] text-muted-foreground">
+                    Gợi ý: chọn giọng <strong>Nữ</strong> cho thời trang/mỹ phẩm, giọng <strong>Nam</strong> cho công nghệ/gia dụng.
+                  </div>
                 </div>
 
                 {!canRender && (
                   <div className="rounded border border-destructive/40 bg-destructive/5 p-2 text-[11px] text-destructive">
-                    Cần ít nhất 1 B-roll đã duyệt và đã điền Giá hôm nay.
+                    Cần điền Giá hôm nay và có ít nhất 1 video B-roll hoặc 1 ảnh sản phẩm/review ở Bước 2 (không dùng nền Minecraft).
                   </div>
                 )}
 

@@ -488,3 +488,158 @@ def render_overlay_banner(
     draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=radius, fill=bg_rgba, outline=(255, 255, 255, 70), width=2)
     draw_lines(img, lines, pad_x, pad_y, f, fg_rgba, line_h, align="center", box_w=w - pad_x * 2)
     return img
+
+
+def truncate_label(text: str, max_chars: int = 28) -> str:
+    """Shorten a badge label cleanly at word boundary without breaking mid-word."""
+    clean = " ".join((text or "").split()).strip()
+    if len(clean) <= max_chars:
+        return clean
+    cut = clean[: max_chars - 1].rsplit(" ", 1)[0].strip()
+    if not cut:
+        cut = clean[: max_chars - 1].strip()
+    return f"{cut}…"
+
+
+def render_pill_badge(
+    text: str,
+    *,
+    max_w: int = 860,
+    max_chars: int = 28,
+    bg_color: str = "#111111CC",
+    text_color: str = "#FFFFFF",
+) -> Image.Image:
+    """Compact single-line pill badge with auto-fit font so text never clips."""
+    label = truncate_label(text, max_chars=max_chars)
+    pad_x, pad_y = 30, 14
+    chosen_font = font(34, True)
+    for size in (36, 34, 32, 30, 28, 26, 24):
+        f = font(size, True)
+        if f.getlength(label) + pad_x * 2 <= max_w:
+            chosen_font = f
+            break
+    tw = chosen_font.getlength(label)
+    w = min(max_w, max(160, int(tw + pad_x * 2)))
+    h = int(chosen_font.size * 1.38) + pad_y * 2
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    bg_rgba = _parse_hex_rgba(bg_color, (17, 17, 17, 204))
+    fg_rgba = _parse_hex_rgba(text_color, (255, 255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=h // 2, fill=bg_rgba, outline=(255, 255, 255, 90), width=2)
+    draw_lines(
+        img,
+        [_atoms(label, chosen_font)],
+        pad_x,
+        pad_y,
+        chosen_font,
+        fg_rgba,
+        int(chosen_font.size * 1.38),
+        align="center",
+        box_w=w - pad_x * 2,
+    )
+    return img
+
+
+def render_clean_subtitle(
+    text: str,
+    *,
+    max_w: int = 960,
+    max_lines: int = 2,
+    bg_alpha: int = 166,
+) -> Image.Image:
+    """Clean short subtitle with dark rounded translucent pill (~65% alpha), max 2 lines."""
+    clean = " ".join((text or "").split()).strip()
+    pad_x, pad_y = 34, 18
+    chosen_font = font(42, True)
+    lines: list[list[Atom]] = []
+    for size in (46, 44, 42, 40, 38):
+        f = font(size, True)
+        wrapped = wrap(clean, f, max_w - pad_x * 2)
+        if len(wrapped) <= max_lines:
+            chosen_font = f
+            lines = wrapped
+            break
+    if not lines:
+        chosen_font = font(38, True)
+        lines = wrap(clean, chosen_font, max_w - pad_x * 2)[:max_lines]
+        if lines:
+            last = line_text(lines[-1])
+            if not last.endswith("…"):
+                short = truncate_label(last, max(8, len(last) - 2))
+                lines[-1] = _atoms(short, chosen_font)
+
+    line_h = int(chosen_font.size * 1.32)
+    content_w = max(
+        (sum(a.width for a in line) - (_trailing_space(line[-1], chosen_font) if line else 0.0) for line in lines),
+        default=120.0,
+    )
+    w = min(max_w, max(220, int(content_w + pad_x * 2)))
+    h = max(72, len(lines) * line_h + pad_y * 2)
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=24, fill=(10, 10, 12, bg_alpha))
+    draw_lines(
+        img,
+        lines,
+        pad_x,
+        pad_y,
+        chosen_font,
+        (255, 255, 255, 255),
+        line_h,
+        stroke=2,
+        stroke_fill=(0, 0, 0, 200),
+        align="center",
+        box_w=w - pad_x * 2,
+    )
+    return img
+
+
+def compose_product_slide(
+    image_path: str | Path,
+    *,
+    width: int = 1080,
+    height: int = 1920,
+    blur_bg: bool = True,
+    fg_width_frac: float = 0.80,
+) -> Image.Image:
+    """Compose a 9:16 slide from a product image (blur background for square/landscape images)."""
+    src = Image.open(image_path).convert("RGB")
+    sw, sh = src.size
+    target_ratio = width / height
+    src_ratio = sw / max(1, sh)
+
+    # Tall portrait image close to 9:16 -> fill full frame cleanly
+    if src_ratio <= target_ratio * 1.18:
+        return ImageOps.fit(src, (width, height), method=Image.LANCZOS)
+
+    # Square or landscape -> Gaussian-blurred darkened backdrop + sharp centered product image
+    if blur_bg:
+        bg = ImageOps.fit(src, (width, height), method=Image.LANCZOS)
+        bg = bg.filter(ImageFilter.GaussianBlur(radius=36))
+        dark = Image.new("RGB", (width, height), (12, 12, 16))
+        canvas = Image.blend(bg, dark, 0.32).convert("RGBA")
+    else:
+        canvas = Image.new("RGBA", (width, height), (16, 16, 20, 255))
+
+    frac = min(0.85, max(0.70, float(fg_width_frac)))
+    fg_w = int(round(width * frac))
+    fg_h = int(round(fg_w * sh / max(1, sw)))
+    max_fg_h = int(round(height * 0.62))
+    if fg_h > max_fg_h:
+        fg_h = max_fg_h
+        fg_w = int(round(fg_h * sw / max(1, sh)))
+    fg = src.resize((fg_w, fg_h), Image.LANCZOS).convert("RGBA")
+
+    # Rounded mask + soft shadow for crisp separation
+    mask = Image.new("L", (fg_w, fg_h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, fg_w - 1, fg_h - 1), radius=28, fill=255)
+    x = (width - fg_w) // 2
+    y = int(round(height * 0.41)) - fg_h // 2
+    y = max(int(height * 0.16), min(int(height * 0.62) - fg_h, y))
+
+    shadow = Image.new("RGBA", (fg_w + 40, fg_h + 40), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).rounded_rectangle((20, 20, fg_w + 19, fg_h + 19), radius=28, fill=(0, 0, 0, 120))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=14))
+    canvas.alpha_composite(shadow, (x - 20, y - 14))
+    canvas.paste(fg, (x, y), mask)
+    return canvas.convert("RGB")

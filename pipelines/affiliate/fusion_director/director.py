@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 from pathlib import Path
 from typing import Literal
 
@@ -19,9 +20,9 @@ from .claim_checker import check_risky_claims
 class AffiliateSceneDraft(BaseModel):
     id: str = Field(default_factory=new_id)
     beat: Literal["hook", "context", "fact", "con", "cta"] = "context"
-    label: str = Field(description="Nhãn nhỏ hiển thị trên đầu thẻ (vd: 'Review thực tế' hoặc '★★★★★ TikTok Shop')")
-    display_text: str = Field(description="Văn bản ngắn 2-4 dòng sạch để hiện trên thẻ")
-    tts_text: str = Field(description="Văn bản đọc TTS đồng bộ 1-1 với display_text (chỉ phiên âm số/viết tắt)")
+    label: str = Field(description="Nhãn pill ngắn tối đa 22-28 ký tự (vd: 'Cảnh báo trước khi mua', '★ 4.6 Review thật', 'Điểm trừ cần biết', 'Giá hôm nay: 105k')")
+    display_text: str = Field(description="Phụ đề ngắn tối đa 2 dòng sạch (không che sản phẩm)")
+    tts_text: str = Field(description="Văn bản đọc TTS đồng bộ 1-1 với display_text, giữ dấu tiếng Việt rõ ràng, phiên âm giá kiểu '105k' -> 'một trăm lẻ năm nghìn'")
     voice_role: Literal["narrator", "comment_male_1", "comment_female_1"] = "narrator"
     meme_id: str | None = None
     meme_trigger: Literal["after_tts", "end", "start"] = "after_tts"
@@ -59,6 +60,16 @@ class AffiliateScriptDraft(BaseModel):
     scenes: list[AffiliateSceneDraft]
 
 
+_PRICE_K_RE = re.compile(r"\b(\d{1,4})\s*[kK]\b")
+
+
+def _normalize_affiliate_tts(text: str) -> str:
+    """Ensure compact prices like '105k' are read naturally in Vietnamese while keeping accents intact."""
+    s = (text or "").strip()
+    s = _PRICE_K_RE.sub(lambda m: f"{m.group(1)} nghìn", s)
+    return s
+
+
 def _normalize_hashtags(raw: list[str] | None) -> list[str]:
     banned = {"#fyp", "#xuhuong", "#viral"}
     out: list[str] = []
@@ -94,28 +105,29 @@ def _build_fusion_prompt(
     }
     extra = f"\nGhi chú thêm của user: {extra_instruction.strip()}\n" if extra_instruction.strip() else ""
     return (
-        "Bạn là Biên kịch Video Ngắn Affiliate TikTok phong cách thật thà, Gen Z tự nhiên (không sến, không nổ).\n"
+        "Bạn là Biên kịch Video Ngắn Affiliate TikTok phong cách người dùng thật chia sẻ (tự nhiên, súc tích, không sến, không đọc thông số khô).\n"
         "NHIỆM VỤ: Chỉ đọc JSON đầu vào bên dưới (TUYỆT ĐỐI KHÔNG gọi tool) và trả về JSON đúng schema.\n\n"
         "CẤU TRÚC & LUẬT BẮT BUỘC:\n"
-        "1. ĐỘ DÀI TỐI ƯU (RETENTION): Tổng số từ của `tts_text` trong toàn bộ scenes PHẢI từ **75 đến 110 từ tiếng Việt** (~24–36 giây). "
-        "Câu ngắn, đọc gọn gàng; `display_text` tối đa **2–3 dòng** để không che B-roll sản phẩm.\n"
-        "2. HOOK 3 GIÂY ĐẦU (CHỐNG MÙI QUẢNG CÁO):\n"
+        "1. ĐỘ DÀI & PHỤ ĐỀ SẠCH (VISUAL-FIRST): Tổng số từ của `tts_text` trong toàn bộ scenes PHẢI từ **75 đến 110 từ tiếng Việt** (~24–36 giây). "
+        "Mỗi `display_text` tối đa **2 dòng ngắn** (10–18 từ/cảnh) để hiển thị làm phụ đề sạch không che sản phẩm.\n"
+        "2. NHÃN PILL NGẮN (`label`): Tối đa **22–28 ký tự** (vd: `Cảnh báo trước khi mua`, `★ 4.6 Review thật`, `Điểm trừ cần biết`, `Giá hôm nay: 105k`). "
+        "KHÔNG đưa tên sản phẩm dài vào `label`.\n"
+        "3. HOOK 3 GIÂY ĐẦU (CHỐNG MÙI QUẢNG CÁO):\n"
         "   - Scene 1 (`beat: \"hook\"`): Tối đa **12–16 từ**.\n"
-        "   - CẤM TUYỆT ĐỐI các câu mở đầu sến/mùi ads như: \"Hôm nay mình review...\", \"Giới thiệu với mọi người...\", "
-        "\"Bạn đang tìm kiếm...\", \"Sản phẩm này cực tốt...\".\n"
-        "   - BẮT BUỘC mở đầu bằng 1 trong 4 kiểu UGC tự nhiên: (1) Cảnh báo/Ngược số đông (\"Đừng mua X nếu chưa biết...\"), "
-        "(2) Nỗi đau thật từ `threads_genz_notes`, (3) So sánh giá trị/bất ngờ về giá, hoặc (4) Góc nhìn thực tế/bóc phốt nhẹ.\n"
-        "3. NHỊP KỊCH BẢN (4–6 scenes):\n"
-        "   - Scene 1 (`beat: \"hook\"`): Hook 3 giây đầu theo luật mục 2.\n"
-        "   - Scene 2-3 (`beat: \"fact\"`): Thông số, trải nghiệm thật từ `tiktok_shop_facts` & `tiktok_shop_reviews`.\n"
-        "   - Scene 4 (`beat: \"con\"`): Bắt buộc nêu 1 nhược điểm thật kèm chốt nhanh \"ai nên mua / ai không nên mua\" để người xem thấy khách quan.\n"
-        "   - Scene cuối (`beat: \"cta\"`): Ngắn gọn, chốt giá hôm nay (`confirmed_price_today`), không thúc ép lộ liễu.\n"
-        "4. ĐỒNG BỘ 1-1 & TUÂN THỦ CHÍNH SÁCH TIKTOK SHOP:\n"
-        "   - `display_text`: Tối đa 2–3 dòng, không Markdown ** __ #, không URL, không tên riêng cá nhân.\n"
-        "   - `tts_text`: Bám sát 100% nội dung `display_text`, chỉ phiên âm số/viết tắt (`149k` -> `một trăm bốn chín ca`, `ko` -> `không`).\n"
+        "   - CẤM TUYỆT ĐỐI kiểu mở đầu quảng cáo hoặc đọc thông số khô như: \"Hôm nay mình review...\", \"Hàng Việt Nam, đánh giá 4.6 sao...\", \"Bạn đang tìm kiếm...\".\n"
+        "   - BẮT BUỘC mở đầu tự nhiên bằng cảm giác thật / cảnh báo ngược số đông / nỗi đau thật từ `threads_genz_notes`.\n"
+        "4. NHỊP KỊCH BẢN (4–6 scenes):\n"
+        "   - Scene 1 (`beat: \"hook\"`): Hook 3 giây đầu.\n"
+        "   - Scene 2-3 (`beat: \"fact\"`): Cảm giác mặc/dùng thực tế, điểm đáng tiền từ review thật (hạn chế liệt kê thông số khô cứng).\n"
+        "   - Scene 4 (`beat: \"con\"`): 1 điểm trừ thật kèm chốt nhanh ai nên mua / ai không nên mua.\n"
+        "   - Scene cuối (`beat: \"cta\"`): Lý do nên chốt giá hôm nay (`confirmed_price_today`), nhắc nhẹ nhấn giỏ hàng góc trái.\n"
+        "5. ĐỒNG BỘ 1-1 & TUÂN THỦ CHÍNH SÁCH TIKTOK SHOP:\n"
+        "   - `display_text`: Tối đa 2 dòng ngắn, không Markdown ** __ #, không URL, không tên riêng cá nhân.\n"
+        "   - `tts_text`: Bám sát 100% nội dung `display_text`, giữ nguyên dấu tiếng Việt rõ ràng (vd `phối ren`), chỉ phiên âm giá/viết tắt (`105k` -> `một trăm lẻ năm nghìn`, `ko` -> `không`).\n"
         "   - TUYỆT ĐỐI TRÁNH từ cấm: chữa khỏi, trị dứt điểm, cam kết 100%, tốt nhất/rẻ nhất thị trường, trắng bật tông sau 1 đêm.\n"
-        "5. ÂM THANH/MEME: Gắn tối đa 1–2 `meme_id` (`after_tts`) hoặc `sfx_id` ở điểm nhược điểm / hook.\n"
-        "6. CAPTION & HASHTAGS:\n"
+        "6. MEME & ÂM THANH: **KHÔNG chèn meme** (`meme_id: null` cho mọi scene). Chỉ được gắn tối đa 1–2 `sfx_id` loại `transition` nhẹ ở hook/chuyển cảnh.\n"
+        "7. `cta_text`: Ngắn gọn, chỉ rõ nút giỏ hàng góc trái kèm giá (vd: `👇 Nhấn giỏ hàng góc trái — Nay còn 105k`).\n"
+        "8. CAPTION & HASHTAGS:\n"
         "   - `caption`: Ngắn gọn, tự nhiên kiểu người dùng thật chia sẻ, có câu hỏi nhẹ hoặc nhắc xem giỏ hàng, KHÔNG vi phạm chính sách TikTok Shop.\n"
         "   - `hashtags`: 3–5 hashtag đúng tên/ngành hàng sản phẩm, KHÔNG dùng hashtag rác như `#fyp`, `#xuhuong`, `#viral`.\n"
         f"{extra}\n"
@@ -160,8 +172,21 @@ def generate_fusion_draft(
     cleaned_scenes: list[AffiliateSceneDraft] = []
     for sc in plan.scenes:
         disp = sanitizer.sanitize_display_text(sc.display_text)
-        read = sc.tts_text.strip() or tts.normalize_for_speech(disp)
-        cleaned_scenes.append(sc.model_copy(update={"display_text": disp, "tts_text": read}))
+        read = _normalize_affiliate_tts(sc.tts_text.strip() or tts.normalize_for_speech(disp))
+        short_label = " ".join((sc.label or "").split()).strip()
+        if len(short_label) > 28:
+            cut = short_label[:27].rsplit(" ", 1)[0].strip() or short_label[:27].strip()
+            short_label = f"{cut}…"
+        cleaned_scenes.append(
+            sc.model_copy(
+                update={
+                    "label": short_label,
+                    "display_text": disp,
+                    "tts_text": read,
+                    "meme_id": None,
+                }
+            )
+        )
 
     draft = AffiliateScriptDraft(
         product_id=src.product_id,

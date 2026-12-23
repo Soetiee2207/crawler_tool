@@ -8,12 +8,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from core import catalog, config as app_config, media, renderer, sanitizer, tts
+from core import cards, catalog, config as app_config, media, renderer, sanitizer, tts
 from core.spec import (
     Anchor,
     AntiDupConfig,
     CardLayoutPreset,
     ClipSequenceBackground,
+    ImageSlideItem,
+    ImageSlideshowBackground,
     MemeItem,
     MusicItem,
     OverlayItem,
@@ -23,9 +25,37 @@ from core.spec import (
 )
 from core.validator import preflight_check
 from ..fusion_director import AffiliateScriptDraft, load_draft
-from ..media_vault import NoApprovedBrollError, build_clips
+from ..media_vault import NoApprovedBrollError, build_clips, load_manifest
 from ..paths import get_product_paths
 from ..store import AffiliateStore
+
+
+_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+
+
+def _collect_product_images(product_id: str, *, base_dir: Path | None = None) -> list[Path]:
+    """Gather local product/review images from Vault manifest and media/review_images/."""
+    paths = get_product_paths(product_id, base_dir=base_dir)
+    media_root = paths.media_dir.resolve()
+    found: list[Path] = []
+    seen: set[Path] = set()
+
+    manifest = load_manifest(paths.manifest_json, paths.product_id)
+    for item in manifest.items:
+        if item.media_type != "image" or item.status == "rejected":
+            continue
+        p = (media_root / item.file_rel_path).resolve()
+        if p.is_relative_to(media_root) and p.is_file() and p not in seen:
+            seen.add(p)
+            found.append(p)
+
+    if paths.review_images_dir.is_dir():
+        for p in sorted(paths.review_images_dir.iterdir()):
+            rp = p.resolve()
+            if rp.is_file() and rp.suffix.lower() in _IMAGE_EXTS and rp not in seen:
+                seen.add(rp)
+                found.append(rp)
+    return found
 
 
 class PriceNotConfirmedError(ValueError):
@@ -36,22 +66,63 @@ def build_render_spec(
     product_id: str,
     *,
     draft: AffiliateScriptDraft | None = None,
-    card_layout_preset: CardLayoutPreset = "top_compact",
-    speed: float = 1.1,
+    card_layout_preset: CardLayoutPreset = "visual_subtitle",
+    speed: float = 1.06,
     voice: str | None = None,
     base_dir: Path | None = None,
 ) -> RenderSpec:
-    """Assemble RenderSpec v1.0 strictly enforcing approved B-roll and confirmed price."""
+    """Assemble Visual-First Affiliate RenderSpec v1.0.
+
+    Background priority (NEVER falls back to Minecraft/gameplay folders):
+      1) Approved B-roll videos from Vault (`clip_sequence`, paced 2.5–4.0s).
+      2) Product/review images (`image_slideshow`, 9:16 blur backdrop + Ken Burns 1.0->1.08).
+    """
     active_draft = draft or load_draft(product_id, base_dir=base_dir)
     if not active_draft:
         raise ValueError(f"Chưa có kịch bản nháp cho sản phẩm '{product_id}'")
     if not active_draft.confirmed_price_today.strip():
         raise PriceNotConfirmedError("Bắt buộc xác nhận 'Giá hôm nay' trước khi render video Affiliate.")
 
-    # Hard Guardrail: raises NoApprovedBrollError if 0 valid clips exist in approved_broll/
-    clips = build_clips(product_id, base_dir=base_dir)
-
     cfg = app_config.load_config()
+    paths = get_product_paths(product_id, base_dir=base_dir)
+    media_root = paths.media_dir.resolve()
+    anti_dup_cfg = AntiDupConfig(enabled=cfg.anti_dup_enabled, allow_hflip=False)
+
+    # Priority 1: approved video B-roll from Vault
+    try:
+        clips = build_clips(product_id, base_dir=base_dir)
+        background_spec = ClipSequenceBackground(type="clip_sequence", clips=clips)
+    except NoApprovedBrollError:
+        # Priority 2: product/review images with Ken Burns 9:16
+        avail_images = _collect_product_images(product_id, base_dir=base_dir)
+        if not avail_images:
+            raise NoApprovedBrollError(
+                "Chưa có video B-roll hoặc ảnh sản phẩm/review nào. "
+                "Hãy tải ít nhất 1 video hoặc ảnh ở Bước 2 (Kho B-roll) trước khi render."
+            )
+        slides: list[ImageSlideItem] = []
+        for idx, sc in enumerate(active_draft.scenes):
+            chosen_img: Path | None = None
+            if sc.image_rel_path:
+                cand = (media_root / sc.image_rel_path).resolve()
+                if cand.is_relative_to(media_root) and cand.is_file():
+                    chosen_img = cand
+            if chosen_img is None:
+                chosen_img = avail_images[idx % len(avail_images)]
+            words = max(4, len((sc.tts_text or sc.display_text).split()))
+            est_dur = round(max(2.6, min(6.5, words / (3.0 * max(0.9, speed)) + 0.6)), 2)
+            slides.append(
+                ImageSlideItem(
+                    path=str(chosen_img),
+                    duration=est_dur,
+                    zoom_start=1.0,
+                    zoom_end=1.08,
+                    blur_bg=True,
+                    fg_width_frac=0.80,
+                )
+            )
+        background_spec = ImageSlideshowBackground(type="image_slideshow", slides=slides)
+
     cat = catalog.load_catalog()
     voice_by_role = cat.voices
     default_voice = (
@@ -64,11 +135,11 @@ def build_render_spec(
     meme_by_id = {m.id: m for m in cat.memes}
     sfx_by_id = {s.id: s for s in cat.sfx}
 
-    paths = get_product_paths(product_id, base_dir=base_dir)
-    media_root = paths.media_dir.resolve()
     segments: list[Segment] = []
     memes: list[MemeItem] = []
     sfx_items: list[SfxItem] = []
+    scene_last_seg: dict[str, str] = {}
+    is_visual_first = card_layout_preset == "visual_subtitle"
 
     for idx, sc in enumerate(active_draft.scenes):
         clean_disp = sanitizer.sanitize_display_text(sc.display_text)
@@ -82,6 +153,9 @@ def build_render_spec(
             if cand_img.is_relative_to(media_root) and cand_img.is_file():
                 resolved_image_path = str(cand_img)
 
+        raw_badge = sc.label or f"Giá hôm nay: {active_draft.confirmed_price_today}"
+        compact_badge = cards.truncate_label(raw_badge, max_chars=28)
+
         seg = Segment(
             id=sc.id,
             post_code=active_draft.product_id,
@@ -92,15 +166,17 @@ def build_render_spec(
             display_text=clean_disp,
             read_text=read_txt,
             image_path=resolved_image_path,
-            badge=sc.label or f"Giá hôm nay: {active_draft.confirmed_price_today}",
+            badge=compact_badge,
             voice=seg_voice,
         )
-        split_segs = sanitizer.split_long_segment(seg, max_lines=4)
+        split_segs = sanitizer.split_long_segment(seg, max_lines=2 if is_visual_first else 4)
         segments.extend(split_segs)
         anchor_seg = split_segs[-1]
+        scene_last_seg[sc.id] = anchor_seg.id
 
+        # Disable intrusive meme popups in Visual-First Affiliate mode
         meme_has_audio = False
-        if sc.meme_id and sc.meme_id in meme_by_id:
+        if not is_visual_first and sc.meme_id and sc.meme_id in meme_by_id:
             m_asset = meme_by_id[sc.meme_id]
             meme_has_audio = m_asset.has_audio
             try:
@@ -128,13 +204,13 @@ def build_render_spec(
                 sfx_items.append(
                     SfxItem(
                         path=s_asset.file_path,
-                        anchor=Anchor(seg=anchor_seg.id, offset=0.0, edge="start"),
+                        anchor=Anchor(seg=split_segs[0].id, offset=0.0, edge="start"),
                         category="transition",
-                        duration=0.30,
-                        volume=0.35,
+                        duration=0.28,
+                        volume=0.28,
                     )
                 )
-            elif not meme_has_audio:
+            elif not is_visual_first and not meme_has_audio:
                 sfx_items.append(
                     SfxItem(
                         path=s_asset.file_path,
@@ -148,21 +224,29 @@ def build_render_spec(
     if active_draft.bgm_path:
         try:
             media.safe_material(active_draft.bgm_path, "music")
-            music_items.append(MusicItem(path=active_draft.bgm_path, start=0.0, end=None, volume=0.25))
+            music_items.append(MusicItem(path=active_draft.bgm_path, start=0.0, end=None, volume=0.22))
         except Exception:
             pass
 
-    cta_text = active_draft.cta_text.strip() or f"Giỏ hàng góc trái • Giá hôm nay {active_draft.confirmed_price_today}"
+    # CTA banner ONLY appears on the final CTA scene (bottom-left above TikTok cart button)
+    cta_scene = next((sc for sc in reversed(active_draft.scenes) if sc.beat == "cta"), active_draft.scenes[-1])
+    cta_anchor_seg = scene_last_seg.get(cta_scene.id, segments[-1].id)
+    cta_text = (
+        active_draft.cta_text.strip()
+        or f"👇 Nhấn giỏ hàng góc trái — Nay còn {active_draft.confirmed_price_today}"
+    )
     overlays = [
         OverlayItem(
             id="aff_price_badge",
-            type="price_tag",
-            position="bottom-center",
-            start=0.4,
+            type="cta_banner",
+            position="bottom-left",
+            start=0.0,
             end=None,
+            anchor_seg=cta_anchor_seg,
+            y_pct=0.77,
             text=cta_text,
-            bg_color="#111111E0",
-            text_color="#FFFFFF",
+            bg_color="#F59E0BE8",
+            text_color="#111111",
         )
     ]
 
@@ -174,7 +258,7 @@ def build_render_spec(
         memes=memes,
         sfx=sfx_items,
         music=music_items,
-        background=ClipSequenceBackground(type="clip_sequence", clips=clips),
+        background=background_spec,
         card_layout_preset=card_layout_preset,
         overlays=overlays,
         voice=default_voice,
@@ -188,7 +272,7 @@ def build_render_spec(
         hide_card_during_meme=False,
         mute_meme_audio_during_tts=True,
         watermark=cfg.watermark_text,
-        anti_dup=AntiDupConfig(enabled=cfg.anti_dup_enabled, allow_hflip=False),
+        anti_dup=anti_dup_cfg,
     )
 
 
@@ -196,7 +280,7 @@ def preflight_affiliate(
     product_id: str,
     *,
     draft: AffiliateScriptDraft | None = None,
-    card_layout_preset: CardLayoutPreset = "top_compact",
+    card_layout_preset: CardLayoutPreset = "visual_subtitle",
     voice: str | None = None,
     base_dir: Path | None = None,
 ) -> dict:
@@ -214,7 +298,7 @@ def preview_affiliate(
     product_id: str,
     *,
     draft: AffiliateScriptDraft | None = None,
-    card_layout_preset: CardLayoutPreset = "top_compact",
+    card_layout_preset: CardLayoutPreset = "visual_subtitle",
     voice: str | None = None,
     base_dir: Path | None = None,
 ) -> tuple[Path, float]:
@@ -233,7 +317,7 @@ def render_affiliate(
     product_id: str,
     *,
     draft: AffiliateScriptDraft | None = None,
-    card_layout_preset: CardLayoutPreset = "top_compact",
+    card_layout_preset: CardLayoutPreset = "visual_subtitle",
     voice: str | None = None,
     store: AffiliateStore | None = None,
     base_dir: Path | None = None,

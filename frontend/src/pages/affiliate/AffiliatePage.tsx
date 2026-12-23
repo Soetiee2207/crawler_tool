@@ -60,7 +60,7 @@ export function AffiliatePage({ voices, defaultVoice, onRenderStarted }: Affilia
   const [extraNote, setExtraNote] = useState("");
   const [directing, setDirecting] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
-  const [preset, setPreset] = useState<"top_compact" | "center" | "bottom_compact">("top_compact");
+  const [preset, setPreset] = useState<"visual_subtitle" | "top_compact" | "center" | "bottom_compact">("visual_subtitle");
   const [selectedVoice, setSelectedVoice] = useState("");
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -336,7 +336,7 @@ export function AffiliatePage({ voices, defaultVoice, onRenderStarted }: Affilia
   ).length;
   const draftSummary = detail?.draft || null;
   const step1Done = priceToday.trim().length > 0;
-  const step2Done = approvedCount > 0;
+  const step2Done = approvedCount > 0 || reviewImages.length > 0;
   const step3Done = !!draftSummary;
 
   return (
@@ -362,7 +362,7 @@ export function AffiliatePage({ voices, defaultVoice, onRenderStarted }: Affilia
             <div className="grid grid-cols-3 gap-2">
               {([
                 { id: "ingest" as const, num: 1, title: "Nguồn & Giá hôm nay", ok: step1Done, meta: step1Done ? priceToday : "Chưa có giá" },
-                { id: "vault" as const, num: 2, title: "Kho B-roll (Vault)", ok: step2Done, meta: `${approvedCount}/${vault.length} sẵn sàng` },
+                { id: "vault" as const, num: 2, title: "Kho B-roll (Vault)", ok: step2Done, meta: approvedCount > 0 ? `${approvedCount} video B-roll` : reviewImages.length > 0 ? `${reviewImages.length} ảnh (Ken Burns)` : "Thiếu ảnh/video" },
                 { id: "fusion" as const, num: 3, title: "Kịch bản AI & Xuất", ok: step3Done, meta: step3Done ? `${draftSummary!.stats.word_count} từ` : "Chưa tạo" },
               ]).map((s) => (
                 <button

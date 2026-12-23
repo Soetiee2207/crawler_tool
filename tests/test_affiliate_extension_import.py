@@ -261,11 +261,12 @@ class AffiliateExtensionImportTests(unittest.TestCase):
                 self.assertTrue(ff_mock.called)
                 self.assertEqual(len(r_hls["downloaded"]), 1)
 
-                # Verify review_media statuses updated + Vault populated
+                # Verify review_media statuses updated + Vault populated (auto-sliced into 2.5-4.0s B-roll clips)
                 src_after = load_product_source("sp_ext_dl", base_dir=base)
                 self.assertTrue(all(m.status == "downloaded" for m in src_after.review_media))
                 clips = build_clips("sp_ext_dl", base_dir=base)
-                self.assertEqual(len(clips), 2)
+                self.assertEqual(len(clips), 3)
+                self.assertTrue(all(2.5 <= (c.end - c.start) <= 4.0 for c in clips))
 
                 # Verify PATCH review-media toggles selected_as_broll synced with Vault
                 pr = client.patch(
@@ -273,7 +274,7 @@ class AffiliateExtensionImportTests(unittest.TestCase):
                     json={"selected_as_broll": False},
                 )
                 self.assertEqual(pr.status_code, 200)
-                self.assertEqual(len(build_clips("sp_ext_dl", base_dir=base)), 1)
+                self.assertEqual(len(build_clips("sp_ext_dl", base_dir=base)), 2)
 
                 # Build RenderSpec using remaining selected video + attached review image
                 img_rel = next(m.local_path for m in src_after.review_media if m.id == img_id)
@@ -298,11 +299,145 @@ class AffiliateExtensionImportTests(unittest.TestCase):
                 )
                 spec = build_render_spec("sp_ext_dl", base_dir=base)
                 self.assertEqual(spec.background.type, "clip_sequence")
-                self.assertEqual(len(spec.background.clips), 1)
+                self.assertEqual(len(spec.background.clips), 2)
                 self.assertIsNotNone(spec.segments[0].image_path)
                 self.assertFalse(spec.anti_dup.allow_hflip)
             finally:
                 jm.close()
+
+    def test_affiliate_no_minecraft_fallback_and_ken_burns_image_slideshow(self):
+        from core import cards
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            base = Path(tmp)
+            paths = get_product_paths("sp_visual_first", base_dir=base)
+            paths.ensure_dirs()
+
+            save_draft(
+                AffiliateScriptDraft(
+                    product_id="sp_visual_first",
+                    product_name="Áo thun phối ren nữ",
+                    confirmed_price_today="105k",
+                    title="Review áo thun phối ren",
+                    cta_text="👇 Nhấn giỏ hàng góc trái — Nay còn 105k",
+                    scenes=[
+                        AffiliateSceneDraft(
+                            id="s1",
+                            beat="hook",
+                            label="Cảnh báo trước khi mua mẫu áo phối ren siêu dài này",
+                            display_text="Đừng mua áo phối ren nếu chưa xem chất vải thật.",
+                            tts_text="Đừng mua áo phối ren nếu chưa xem chất vải thật.",
+                        ),
+                        AffiliateSceneDraft(
+                            id="s2",
+                            beat="cta",
+                            label="Giá hôm nay: 105k",
+                            display_text="Hôm nay còn một trăm lẻ năm nghìn, xem giỏ hàng nhé.",
+                            tts_text="Hôm nay còn một trăm lẻ năm nghìn, xem giỏ hàng nhé.",
+                        ),
+                    ],
+                ),
+                base_dir=base,
+            )
+
+            # 1) Neither video nor image -> MUST raise (NEVER fall back to Minecraft!)
+            with self.assertRaises(NoApprovedBrollError):
+                build_render_spec("sp_visual_first", base_dir=base)
+
+            # 2) Only a square product image -> auto builds ImageSlideshowBackground (Ken Burns 1.0->1.08)
+            img_path = paths.review_images_dir / "prod1.jpg"
+            img_path.write_bytes(_make_jpeg_bytes(size=(800, 800)))
+
+            spec = build_render_spec("sp_visual_first", base_dir=base)
+            self.assertEqual(spec.background.type, "image_slideshow")
+            self.assertEqual(len(spec.background.slides), 2)
+            for sl in spec.background.slides:
+                self.assertEqual(sl.zoom_start, 1.0)
+                self.assertEqual(sl.zoom_end, 1.08)
+                self.assertTrue(sl.blur_bg)
+                self.assertGreaterEqual(sl.fg_width_frac, 0.70)
+                self.assertLessEqual(sl.fg_width_frac, 0.85)
+
+            self.assertEqual(spec.card_layout_preset, "visual_subtitle")
+            self.assertGreaterEqual(spec.speed, 1.05)
+            self.assertLessEqual(spec.speed, 1.08)
+            self.assertFalse(spec.anti_dup.allow_hflip)
+            self.assertEqual(spec.memes, [])
+
+            # 3) CTA banner ONLY anchored to final CTA scene, bottom-left, y_pct 0.76-0.82
+            self.assertEqual(len(spec.overlays), 1)
+            cta_ov = spec.overlays[0]
+            self.assertEqual(cta_ov.position, "bottom-left")
+            self.assertIsNotNone(cta_ov.anchor_seg)
+            self.assertEqual(cta_ov.anchor_seg, spec.segments[-1].id)
+            self.assertGreaterEqual(cta_ov.y_pct, 0.76)
+            self.assertLessEqual(cta_ov.y_pct, 0.82)
+
+            # 4) Verify Pillow helpers: 1080x1920 slide, non-overflow pill badge, <=2-line subtitle
+            slide_img = cards.compose_product_slide(img_path, width=1080, height=1920, blur_bg=True, fg_width_frac=0.80)
+            self.assertEqual(slide_img.size, (1080, 1920))
+
+            badge_img = cards.render_pill_badge("Cảnh báo trước khi mua mẫu áo phối ren siêu dài này", max_w=860, max_chars=28)
+            self.assertLessEqual(badge_img.width, 860)
+            self.assertLessEqual(len(cards.truncate_label("Cảnh báo trước khi mua mẫu áo phối ren siêu dài này", 28)), 28)
+
+            sub_img = cards.render_clean_subtitle("Đừng mua áo phối ren nếu chưa xem chất vải thật.", max_w=960, max_lines=2)
+            self.assertLessEqual(sub_img.width, 960)
+            self.assertLessEqual(sub_img.height, 220)
+
+    def test_fusion_director_disables_memes_and_normalizes_price_tts(self):
+        from pipelines.affiliate.fusion_director import AffiliateAiPlan, generate_fusion_draft
+        from pipelines.affiliate.ingest import ManualIngestRequest, ingest_manual
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            base = Path(tmp)
+            ingest_manual(
+                "sp_no_meme",
+                ManualIngestRequest(
+                    product_name="Áo thun phối ren",
+                    confirmed_price_today="105k",
+                    threads_raw_text="Áo rẻ mà sợ vải mỏng lắm luôn",
+                    shop_raw_text="Chất cotton co giãn",
+                    reviews_raw_text="Phối ren xinh, giặt máy hơi nhăn nhẹ",
+                ),
+                base_dir=base,
+            )
+
+            fake_plan = AffiliateAiPlan(
+                title="Review áo thun phối ren",
+                cta_text="👇 Nhấn giỏ hàng góc trái — Nay còn 105k",
+                scenes=[
+                    AffiliateSceneDraft(
+                        id="s1",
+                        beat="hook",
+                        label="Cảnh báo trước khi mua áo này ngay hôm nay",
+                        display_text="Sợ áo phối ren mỏng? Mình test thật rồi.",
+                        tts_text="Sợ áo phối ren mỏng? Giá nay 105k thôi.",
+                        meme_id="some_meme",
+                    ),
+                    AffiliateSceneDraft(
+                        id="s2",
+                        beat="con",
+                        label="Điểm trừ cần biết",
+                        display_text="Giặt máy hơi nhăn nhẹ, nên phơi phẳng.",
+                        tts_text="Giặt máy hơi nhăn nhẹ, nên phơi phẳng.",
+                        meme_id="another_meme",
+                    ),
+                    AffiliateSceneDraft(
+                        id="s3",
+                        beat="cta",
+                        label="Giá hôm nay: 105k",
+                        display_text="Chốt ngay ở giỏ hàng góc trái nhé.",
+                        tts_text="Chốt ngay ở giỏ hàng góc trái giá 105k.",
+                    ),
+                ],
+            )
+            res = generate_fusion_draft("sp_no_meme", base_dir=base, runner_fn=lambda _p: fake_plan)
+            scenes = res["draft"]["scenes"]
+            self.assertTrue(all(sc["meme_id"] is None for sc in scenes))
+            self.assertTrue(all(len(sc["label"]) <= 28 for sc in scenes))
+            self.assertIn("105 nghìn", scenes[0]["tts_text"])
+            self.assertIn("105 nghìn", scenes[2]["tts_text"])
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ Position = Literal[
     "middle-left", "middle-center", "middle-right",
     "bottom-left", "bottom-center", "bottom-right",
 ]
-CardLayoutPreset = Literal["center", "top_compact", "bottom_compact"]
+CardLayoutPreset = Literal["center", "top_compact", "bottom_compact", "visual_subtitle"]
 
 
 def new_id() -> str:
@@ -146,8 +146,22 @@ class ClipSequenceBackground(BaseModel):
     clips: list[ClipItem] = Field(min_length=1)
 
 
+class ImageSlideItem(BaseModel):
+    path: str
+    duration: float = Field(3.2, ge=0.5, le=30.0)
+    zoom_start: float = Field(1.0, ge=1.0, le=1.25)
+    zoom_end: float = Field(1.08, ge=1.0, le=1.35)
+    blur_bg: bool = True
+    fg_width_frac: float = Field(0.80, ge=0.50, le=1.0)
+
+
+class ImageSlideshowBackground(BaseModel):
+    type: Literal["image_slideshow"] = "image_slideshow"
+    slides: list[ImageSlideItem] = Field(min_length=1)
+
+
 BackgroundSpec = Annotated[
-    Union[RandomLoopBackground, ClipSequenceBackground],
+    Union[RandomLoopBackground, ClipSequenceBackground, ImageSlideshowBackground],
     Field(discriminator="type"),
 ]
 
@@ -158,6 +172,8 @@ class OverlayItem(BaseModel):
     position: Position = "bottom-center"
     start: float = Field(0.0, ge=0)
     end: float | None = Field(None, gt=0)
+    anchor_seg: str | None = None
+    y_pct: float | None = Field(None, ge=0.0, le=0.95)
     text: str = ""
     asset_path: str | None = None
     bg_color: str = "#111111E6"

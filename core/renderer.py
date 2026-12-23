@@ -16,7 +16,7 @@ import soundfile as sf
 from PIL import Image
 
 from . import NO_WINDOW, PROJECT_ROOT, cards, config as app_config, media, tts
-from .spec import AntiDupConfig, ClipSequenceBackground, RenderSpec
+from .spec import AntiDupConfig, ClipSequenceBackground, ImageSlideshowBackground, RenderSpec
 from .timeline import (
     FPS,
     WATERMARK_Y,
@@ -112,10 +112,60 @@ def _build_background_filters(
     fps: int,
     add_input: Callable[..., int],
     anti_dup_cfg: AntiDupConfig | None = None,
+    work_dir: Path | None = None,
 ) -> tuple[list[str], float, dict]:
     ad_suffix, ad_meta = _build_anti_dup_filters(anti_dup_cfg) if anti_dup_cfg else ("", {"enabled": False})
     ad_chain = f",{ad_suffix}" if ad_suffix else ""
     bg_spec = spec.background
+    if isinstance(bg_spec, ImageSlideshowBackground) or bg_spec.type == "image_slideshow":
+        if not bg_spec.slides:
+            raise ValueError("ImageSlideshowBackground rỗng")
+        slides_dir = (work_dir or WORK_DIR) / "slides"
+        slides_dir.mkdir(parents=True, exist_ok=True)
+        # Pre-compose each unique slide image into a clean 1080x1920 PNG
+        composed_cache: dict[tuple[str, bool, float], Path] = {}
+        slide_filters: list[str] = []
+        concat_inputs: list[str] = []
+        target_dur = total + 0.5
+        accum = 0.0
+        idx = 0
+        while accum < target_dur and idx < 60:
+            sl = bg_spec.slides[idx % len(bg_spec.slides)]
+            src_img = Path(sl.path)
+            if not src_img.is_file():
+                raise FileNotFoundError(f"Không tìm thấy ảnh nền: {sl.path}")
+            ckey = (str(src_img), bool(sl.blur_bg), round(float(sl.fg_width_frac), 2))
+            if ckey not in composed_cache:
+                out_png = slides_dir / f"slide_{len(composed_cache):03d}.png"
+                composed = cards.compose_product_slide(
+                    src_img,
+                    width=W,
+                    height=H,
+                    blur_bg=sl.blur_bg,
+                    fg_width_frac=sl.fg_width_frac,
+                )
+                composed.save(out_png)
+                composed_cache[ckey] = out_png
+            dur = max(0.5, min(float(sl.duration), target_dur - accum))
+            frames = max(1, int(round(dur * fps)))
+            z_start = float(sl.zoom_start)
+            z_end = max(z_start, float(sl.zoom_end))
+            z_step = (z_end - z_start) / max(1, frames)
+            inp = add_input("-i", str(composed_cache[ckey]))
+            slide_filters.append(
+                f"[{inp}:v]scale={W}:{H},setsar=1,"
+                f"zoompan=z='min(zoom+{z_step:.6f},{z_end:.4f})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+                f"d={frames}:s={W}x{H}:fps={fps},setpts=PTS-STARTPTS[bgs{idx}]"
+            )
+            concat_inputs.append(f"[bgs{idx}]")
+            accum += dur
+            idx += 1
+        slide_filters.append("".join(concat_inputs) + f"concat=n={len(concat_inputs)}:v=1:a=0{ad_chain}[v0]")
+        return (
+            slide_filters,
+            0.0,
+            {"type": "image_slideshow", "slide_count": len(bg_spec.slides), "anti_dup": ad_meta},
+        )
     if isinstance(bg_spec, ClipSequenceBackground) or bg_spec.type == "clip_sequence":
         slice_specs: list[tuple[Path, float, float]] = []
         target_dur = total + 0.5
@@ -203,6 +253,7 @@ def render_spec(
     starts = [tl.seg[s.id][0] for s in spec.segments]
     shows = list(zip(starts, starts[1:] + [total]))
     card_pngs = []
+    badge_pngs = []
     card_boxes: dict[str, tuple[int, int, int, int]] = {}
     for i, seg in enumerate(spec.segments):
         c, xy = placed_card(seg, spec.theme, preset=spec.card_layout_preset, data_root=data_root)
@@ -210,6 +261,12 @@ def render_spec(
         c.save(path)
         card_pngs.append((path, xy))
         card_boxes[seg.id] = (xy[0], xy[1], xy[0] + c.width, xy[1] + c.height)
+        if spec.card_layout_preset == "visual_subtitle" and seg.badge and seg.badge.strip():
+            b_img = cards.render_pill_badge(seg.badge.strip())
+            b_path = work / f"badge_{i:03d}.png"
+            b_img.save(b_path)
+            b_xy = ((W - b_img.width) // 2, int(round(H * 0.11)))
+            badge_pngs.append((b_path, b_xy, shows[i]))
 
     if not preview:
         report = preflight_check(
@@ -243,10 +300,14 @@ def render_spec(
         img.save(path)
         text_pngs.append((path, text_xy(img, x.position), tl.texts[x.id]))
 
+    show_by_seg = {seg.id: span for seg, span in zip(spec.segments, shows)}
     overlay_pngs = []
     for k, ov in enumerate(spec.overlays):
-        st = min(total, ov.start)
-        en = min(total, ov.end if ov.end is not None else total)
+        if ov.anchor_seg and ov.anchor_seg in show_by_seg:
+            st, en = show_by_seg[ov.anchor_seg]
+        else:
+            st = min(total, ov.start)
+            en = min(total, ov.end if ov.end is not None else total)
         if en - st < 0.05:
             continue
         if ov.asset_path and Path(ov.asset_path).is_file():
@@ -274,7 +335,9 @@ def render_spec(
 
     fps = 24 if preview else FPS
     anti_dup_cfg = _resolve_anti_dup(spec, app_cfg)
-    bg_filters, bg_start, bg_meta = _build_background_filters(spec, total, fps, add_input, anti_dup_cfg=anti_dup_cfg)
+    bg_filters, bg_start, bg_meta = _build_background_filters(
+        spec, total, fps, add_input, anti_dup_cfg=anti_dup_cfg, work_dir=work
+    )
     i_voice = add_input("-i", str(voice_path))
 
     filters = list(bg_filters)
@@ -294,6 +357,9 @@ def render_spec(
             for ma, mb in overlaps:
                 expr += f"*not(between(t,{ma:.3f},{mb:.3f}))"
         overlay(f"{add_input('-i', str(path))}:v", x, y, f":enable='{expr}'")
+
+    for path, (x, y), (a, b) in badge_pngs:
+        overlay(f"{add_input('-i', str(path))}:v", x, y, f":enable='between(t,{a:.3f},{b:.3f})'")
 
     tts_spans = [(tl.seg[s.id][0], tl.seg_read_end[s.id]) for s in spec.segments if s.read_text.strip()]
 

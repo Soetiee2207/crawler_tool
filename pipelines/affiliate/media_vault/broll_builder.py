@@ -38,10 +38,23 @@ def build_clips(product_id: str, *, base_dir: Path | None = None) -> list[ClipIt
         ranges = item.trim_ranges
         if not ranges:
             dur = float(item.duration or 3.5)
-            st = 0.5 if dur > 3.0 else 0.0
-            en = min(dur, st + 3.5) if dur > 0 else 3.5
-            if en - st >= 0.5:
-                ranges = [(round(st, 2), round(en, 2))]
+            if dur > 4.2:
+                # Auto-slice longer B-roll into crisp 2.5–4.0s shots for faster visual pacing
+                cursor = 0.2 if dur > 5.0 else 0.0
+                chunk = 3.2
+                auto_ranges: list[tuple[float, float]] = []
+                while cursor + 2.5 <= dur and len(auto_ranges) < 6:
+                    end_t = min(dur, cursor + chunk)
+                    if dur - end_t < 1.2 and end_t - cursor <= 4.0:
+                        end_t = dur
+                    auto_ranges.append((round(cursor, 2), round(end_t, 2)))
+                    cursor = end_t
+                ranges = auto_ranges or [(0.0, round(min(dur, 3.5), 2))]
+            else:
+                st = 0.3 if dur > 3.2 else 0.0
+                en = min(dur, st + 3.5) if dur > 0 else 3.5
+                if en - st >= 0.5:
+                    ranges = [(round(st, 2), round(en, 2))]
 
         for st, en in ranges:
             s = max(0.0, float(st))
