@@ -1,4 +1,4 @@
-"""AI Fusion Director: mix Threads Gen-Z hook + TikTok Shop facts into a 30-42s (90-125 words) draft."""
+"""AI Fusion Director: 2-Pass Writer -> Critic & Polisher for high-retention Affiliate scripts."""
 
 from __future__ import annotations
 
@@ -10,11 +10,22 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from core import ai_runner, catalog, config as app_config, sanitizer, tts
+from core import ai_runner, catalog, config as app_config, prompt_library, sanitizer, tts
+from core.director_presets import (
+    DEFAULT_STORY_STYLE,
+    DEFAULT_TARGET_DURATION,
+    StoryStyle,
+    TargetDuration,
+    count_tts_words,
+    format_banned_phrases,
+    get_duration_spec,
+    run_two_pass_structured,
+)
 from core.spec import new_id
 from ..ingest import ProductSource, load_product_source
 from ..paths import get_product_paths
 from .claim_checker import check_risky_claims
+from .prompts import AFFILIATE_PASS1_ID, AFFILIATE_PASS2_ID, get_affiliate_style_guide
 
 
 class AffiliateSceneDraft(BaseModel):
@@ -69,7 +80,11 @@ class AffiliateAiPlan(BaseModel):
         default_factory=list,
         description="3-5 hashtag đúng tên/ngành hàng sản phẩm, KHÔNG dùng #fyp #xuhuong #viral",
     )
-    scenes: list[AffiliateSceneDraft] = Field(min_length=3, max_length=7)
+    hook_candidates: list[str] = Field(
+        default_factory=list,
+        description="3 phương án Hook 3 giây đầu (≤15 từ, tạo Open Loop, không mùi quảng cáo); chọn phương án mạnh nhất làm Scene 1",
+    )
+    scenes: list[AffiliateSceneDraft] = Field(min_length=3, max_length=10)
 
 
 class AffiliateScriptDraft(BaseModel):
@@ -95,6 +110,8 @@ class AffiliateScriptDraft(BaseModel):
     extra_texts: list[AffiliateExtraText] = Field(default_factory=list)
     caption: str = ""
     hashtags: list[str] = Field(default_factory=list)
+    target_duration: TargetDuration = DEFAULT_TARGET_DURATION
+    story_style: StoryStyle = DEFAULT_STORY_STYLE
     scenes: list[AffiliateSceneDraft]
 
 
@@ -132,6 +149,11 @@ def _build_fusion_prompt(
     src: ProductSource,
     cat_compact: dict,
     extra_instruction: str = "",
+    *,
+    target_duration: TargetDuration = DEFAULT_TARGET_DURATION,
+    story_style: StoryStyle = DEFAULT_STORY_STYLE,
+    template_id: str | None = None,
+    store_path: Path | None = None,
 ) -> str:
     payload = {
         "product_name": src.product_name,
@@ -142,34 +164,64 @@ def _build_fusion_prompt(
         "assets_catalog": cat_compact,
     }
     extra = f"\nGhi chú thêm của user: {extra_instruction.strip()}\n" if extra_instruction.strip() else ""
-    return (
-        "Bạn là Biên kịch Video Ngắn Affiliate TikTok phong cách người dùng thật chia sẻ (tự nhiên, súc tích, không sến, không đọc thông số khô).\n"
-        "NHIỆM VỤ: Chỉ đọc JSON đầu vào bên dưới (TUYỆT ĐỐI KHÔNG gọi tool) và trả về JSON đúng schema.\n\n"
-        "CẤU TRÚC & LUẬT BẮT BUỘC:\n"
-        "1. ĐỘ DÀI & PHỤ ĐỀ SẠCH (VISUAL-FIRST): Tổng số từ của `tts_text` trong toàn bộ scenes PHẢI từ **75 đến 110 từ tiếng Việt** (~24–36 giây). "
-        "Mỗi `display_text` tối đa **2 dòng ngắn** (10–18 từ/cảnh) để hiển thị làm phụ đề sạch không che sản phẩm.\n"
-        "2. NHÃN PILL NGẮN (`label`): Tối đa **22–28 ký tự** (vd: `Cảnh báo trước khi mua`, `★ 4.6 Review thật`, `Điểm trừ cần biết`, `Giá hôm nay: 105k`). "
-        "KHÔNG đưa tên sản phẩm dài vào `label`.\n"
-        "3. HOOK 3 GIÂY ĐẦU (CHỐNG MÙI QUẢNG CÁO):\n"
-        "   - Scene 1 (`beat: \"hook\"`): Tối đa **12–16 từ**.\n"
-        "   - CẤM TUYỆT ĐỐI kiểu mở đầu quảng cáo hoặc đọc thông số khô như: \"Hôm nay mình review...\", \"Hàng Việt Nam, đánh giá 4.6 sao...\", \"Bạn đang tìm kiếm...\".\n"
-        "   - BẮT BUỘC mở đầu tự nhiên bằng cảm giác thật / cảnh báo ngược số đông / nỗi đau thật từ `threads_genz_notes`.\n"
-        "4. NHỊP KỊCH BẢN (4–6 scenes):\n"
-        "   - Scene 1 (`beat: \"hook\"`): Hook 3 giây đầu.\n"
-        "   - Scene 2-3 (`beat: \"fact\"`): Cảm giác mặc/dùng thực tế, điểm đáng tiền từ review thật (hạn chế liệt kê thông số khô cứng).\n"
-        "   - Scene 4 (`beat: \"con\"`): 1 điểm trừ thật kèm chốt nhanh ai nên mua / ai không nên mua.\n"
-        "   - Scene cuối (`beat: \"cta\"`): Lý do nên chốt giá hôm nay (`confirmed_price_today`), nhắc nhẹ nhấn giỏ hàng góc trái.\n"
-        "5. ĐỒNG BỘ 1-1 & TUÂN THỦ CHÍNH SÁCH TIKTOK SHOP:\n"
-        "   - `display_text`: Tối đa 2 dòng ngắn, không Markdown ** __ #, không URL, không tên riêng cá nhân.\n"
-        "   - `tts_text`: Bám sát 100% nội dung `display_text`, giữ nguyên dấu tiếng Việt rõ ràng (vd `phối ren`), chỉ phiên âm giá/viết tắt (`105k` -> `một trăm lẻ năm nghìn`, `ko` -> `không`).\n"
-        "   - TUYỆT ĐỐI TRÁNH từ cấm: chữa khỏi, trị dứt điểm, cam kết 100%, tốt nhất/rẻ nhất thị trường, trắng bật tông sau 1 đêm.\n"
-        "6. MEME & ÂM THANH: **KHÔNG chèn meme** (`meme_id: null` cho mọi scene). Chỉ được gắn tối đa 1–2 `sfx_id` loại `transition` nhẹ ở hook/chuyển cảnh.\n"
-        "7. `cta_text`: Ngắn gọn, chỉ rõ nút giỏ hàng góc trái kèm giá (vd: `👇 Nhấn giỏ hàng góc trái — Nay còn 105k`).\n"
-        "8. CAPTION & HASHTAGS:\n"
-        "   - `caption`: Ngắn gọn, tự nhiên kiểu người dùng thật chia sẻ, có câu hỏi nhẹ hoặc nhắc xem giỏ hàng, KHÔNG vi phạm chính sách TikTok Shop.\n"
-        "   - `hashtags`: 3–5 hashtag đúng tên/ngành hàng sản phẩm, KHÔNG dùng hashtag rác như `#fyp`, `#xuhuong`, `#viral`.\n"
-        f"{extra}\n"
-        f"DỮ LIỆU ĐẦU VÀO:\n{json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}"
+    spec = get_duration_spec(target_duration)
+    style_guide = get_affiliate_style_guide(story_style, store_path=store_path)
+    tpl_id = (template_id or "").strip() or AFFILIATE_PASS1_ID
+    kwargs = {"store_path": store_path} if store_path is not None else {}
+    return prompt_library.render_template(
+        tpl_id,
+        {
+            "style_guide": style_guide,
+            "word_range": spec.word_range,
+            "sec_range": spec.sec_range,
+            "scene_range": spec.scene_range,
+            "banned_phrases": format_banned_phrases(),
+            "extra_instruction": extra,
+            "payload_json": json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+        },
+        **kwargs,
+    )
+
+
+def _build_fusion_critic_prompt(
+    draft_plan: AffiliateAiPlan,
+    src: ProductSource,
+    cat_compact: dict,
+    extra_instruction: str = "",
+    *,
+    target_duration: TargetDuration = DEFAULT_TARGET_DURATION,
+    story_style: StoryStyle = DEFAULT_STORY_STYLE,
+    store_path: Path | None = None,
+) -> str:
+    payload = {
+        "source_data": {
+            "product_name": src.product_name,
+            "confirmed_price_today": src.confirmed_price_today or "Chưa chốt giá (nhắc check giỏ hàng)",
+            "threads_genz_notes": src.threads_notes[:15],
+            "tiktok_shop_facts": src.shop_facts[:15],
+            "tiktok_shop_reviews": src.shop_reviews[:15],
+        },
+        "assets_catalog": cat_compact,
+    }
+    extra = f"\nGhi chú thêm của user: {extra_instruction.strip()}\n" if extra_instruction.strip() else ""
+    spec = get_duration_spec(target_duration)
+    style_guide = get_affiliate_style_guide(story_style, store_path=store_path)
+    draft_words = count_tts_words(draft_plan.scenes)
+    draft_json = json.dumps(draft_plan.model_dump(), ensure_ascii=False, separators=(",", ":"))
+    kwargs = {"store_path": store_path} if store_path is not None else {}
+    return prompt_library.render_template(
+        AFFILIATE_PASS2_ID,
+        {
+            "word_range": spec.word_range,
+            "sec_range": spec.sec_range,
+            "draft_words": str(draft_words),
+            "style_guide": style_guide,
+            "banned_phrases": format_banned_phrases(),
+            "extra_instruction": extra,
+            "draft_json": draft_json,
+            "payload_json": json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+        },
+        **kwargs,
     )
 
 
@@ -177,6 +229,10 @@ def generate_fusion_draft(
     product_id: str,
     *,
     extra_instruction: str = "",
+    target_duration: TargetDuration = DEFAULT_TARGET_DURATION,
+    story_style: StoryStyle = DEFAULT_STORY_STYLE,
+    two_pass_polish: bool = True,
+    template_id: str | None = None,
     base_dir: Path | None = None,
     runner_fn=None,
 ) -> dict:
@@ -188,18 +244,41 @@ def generate_fusion_draft(
 
     cfg = app_config.load_config()
     cat = catalog.load_catalog()
-    prompt = _build_fusion_prompt(src, catalog.compact_for_prompt(cat), extra_instruction)
+    cat_compact = catalog.compact_for_prompt(cat)
+    prompt = _build_fusion_prompt(
+        src,
+        cat_compact,
+        extra_instruction,
+        target_duration=target_duration,
+        story_style=story_style,
+        template_id=template_id,
+    )
 
-    if runner_fn is not None:
-        plan = runner_fn(prompt)
-    else:
-        plan = ai_runner.run_structured_json(
-            prompt,
+    def _invoke(p: str) -> AffiliateAiPlan:
+        if runner_fn is not None:
+            return runner_fn(p)
+        return ai_runner.run_structured_json(
+            p,
             AffiliateAiPlan,
             cfg,
             schema_name="affiliate_fusion_schema",
             preferred_key="scenes",
         )
+
+    plan, pass_meta = run_two_pass_structured(
+        pass1_fn=lambda: _invoke(prompt),
+        pass2_prompt_builder=lambda draft_plan: _build_fusion_critic_prompt(
+            draft_plan,
+            src,
+            cat_compact,
+            extra_instruction,
+            target_duration=target_duration,
+            story_style=story_style,
+        ),
+        pass2_fn=_invoke,
+        two_pass_polish=two_pass_polish,
+        label="affiliate_fusion_director",
+    )
 
     bgm_by_id = {b.id: b for b in cat.bgm}
     chosen_bgm = bgm_by_id.get(plan.bgm_id) if plan.bgm_id else None
@@ -236,10 +315,22 @@ def generate_fusion_draft(
         cta_text=sanitizer.sanitize_display_text(plan.cta_text),
         caption=sanitizer.sanitize_display_text(plan.caption),
         hashtags=_normalize_hashtags(plan.hashtags),
+        target_duration=target_duration,
+        story_style=story_style,
         scenes=cleaned_scenes,
     )
     save_draft(draft, base_dir=base_dir)
-    return summarize_draft(draft)
+    summary = summarize_draft(draft)
+    summary["stats"]["target_duration"] = target_duration
+    summary["stats"]["story_style"] = story_style
+    summary["stats"]["two_pass_used"] = pass_meta["two_pass_used"]
+    summary["stats"]["pass2_fallback"] = pass_meta["pass2_fallback"]
+    if pass_meta.get("pass2_fallback"):
+        summary["warnings"].append({
+            "type": "pass2_fallback",
+            "message": "Bước 2 (chuốt kịch bản & duyệt chính sách) gặp lỗi/timeout — đã tự động giữ kết quả bước 1.",
+        })
+    return summary
 
 
 def save_draft(draft: AffiliateScriptDraft, *, base_dir: Path | None = None) -> AffiliateScriptDraft:
@@ -262,11 +353,12 @@ def summarize_draft(draft: AffiliateScriptDraft) -> dict:
     raw_scenes = [s.model_dump() for s in draft.scenes]
     total_words = sum(len(s.tts_text.split()) for s in draft.scenes)
     claims = [c.model_dump() for c in check_risky_claims(raw_scenes)]
+    spec = get_duration_spec(draft.target_duration)
     warnings: list[dict] = []
-    if total_words < 75 or total_words > 110:
+    if total_words < spec.min_words or total_words > spec.max_words:
         warnings.append({
             "type": "word_count",
-            "message": f"Tổng số từ là {total_words} (mục tiêu Affiliate 75–110 từ / ~24–36s).",
+            "message": f"Tổng số từ là {total_words} (mục tiêu Affiliate {spec.word_range} từ / {spec.sec_range}).",
         })
     if not draft.confirmed_price_today.strip():
         warnings.append({

@@ -12,8 +12,19 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from core import ai_runner, catalog, config as app_config, image_sheet, media, sanitizer, tts
+from core import ai_runner, catalog, config as app_config, image_sheet, media, prompt_library, sanitizer, tts
+from core.director_presets import (
+    DEFAULT_STORY_STYLE,
+    DEFAULT_TARGET_DURATION,
+    StoryStyle,
+    TargetDuration,
+    count_tts_words,
+    format_banned_phrases,
+    get_duration_spec,
+    run_two_pass_structured,
+)
 from core.spec import Anchor, Background, MemeItem, MusicItem, Segment, SfxItem, new_id
+from .prompts import THREADS_PASS1_ID, THREADS_PASS2_ID, get_threads_style_guide
 from .script_builder import first_image
 from .spec_adapter import Project
 
@@ -59,7 +70,11 @@ class AIScriptPlan(BaseModel):
         default_factory=list,
         description="3-5 hashtag tiếng Việt không dấu hoặc có dấu đúng chủ đề video, KHÔNG dùng hashtag rác như #fyp #xuhuong #viral",
     )
-    scenes: list[AIScriptScene] = Field(min_length=1, max_length=12)
+    hook_candidates: list[str] = Field(
+        default_factory=list,
+        description="3 phương án câu Hook 3 giây đầu (≤15 từ, tạo Open Loop); chọn phương án mạnh nhất làm mở đầu Scene 1",
+    )
+    scenes: list[AIScriptScene] = Field(min_length=1, max_length=14)
 
 
 def _normalize_hashtags(raw: list[str] | None) -> list[str]:
@@ -98,6 +113,10 @@ class DirectRequest(BaseModel):
     extra_instruction: str = ""
     max_comment_images: int = Field(MAX_COMMENT_IMAGES, ge=0, le=10)
     use_vision: bool = True
+    target_duration: TargetDuration = DEFAULT_TARGET_DURATION
+    story_style: StoryStyle = DEFAULT_STORY_STYLE
+    two_pass_polish: bool = True
+    template_id: str | None = None
 
 
 class PacingCheckRequest(BaseModel):
@@ -234,8 +253,14 @@ def _build_prompt(
     extra_instruction: str = "",
     *,
     has_sheet: bool = False,
+    target_duration: TargetDuration = DEFAULT_TARGET_DURATION,
+    story_style: StoryStyle = DEFAULT_STORY_STYLE,
+    template_id: str | None = None,
+    store_path: Path | None = None,
 ) -> str:
     extra = f"\nYêu cầu bổ sung của người dùng: {extra_instruction.strip()}\n" if extra_instruction.strip() else ""
+    spec = get_duration_spec(target_duration)
+    style_guide = get_threads_style_guide(story_style, store_path=store_path)
     payload_json = json.dumps(
         {
             "post": post_payload,
@@ -249,60 +274,84 @@ def _build_prompt(
         tool_instruction = (
             "NHIỆM VỤ: Gọi `read_file` ĐÚNG 1 LẦN để mở xem file `media_sheet.jpg` trong thư mục hiện tại "
             "(ảnh bài gốc `[POST]` và các ảnh meme bình luận `[M1]..[M10]`, TUYỆT ĐỐI KHÔNG đọc/sửa file nào khác), "
-            "rồi trả về 1 JSON hợp lệ đúng schema.\n\n"
+            "rồi trả về 1 JSON hợp lệ đúng schema.\n"
         )
         vision_rule = (
             "   - **Ưu tiên bình luận có ảnh meme (`img_slot`):** Dựa vào nội dung nhìn thấy trong `media_sheet.jpg`, "
             "chỉ chọn bình luận có ảnh meme THỰC SỰ hài hước/đắt giá khớp mạch truyện và đặt `use_original_image: true`. "
             "Với bình luận chỉ có ảnh meme (text gốc rỗng/cụt), được viết 1 câu dẫn ngắn 4–8 từ bám sát nội dung ảnh (KHÔNG tự bịa từ vô nghĩa kiểu '4K'). "
-            "Với scene comment ĐÃ CÓ ảnh meme (`has_image: true`), đặt `meme_id: null` (không chèn thêm green-screen meme đè lên).\n"
+            "Với scene comment ĐÃ CÓ ảnh meme (`has_image: true`), đặt `meme_id: null` (không chèn thêm green-screen meme đè lên)."
         )
     else:
         tool_instruction = (
             "NHIỆM VỤ: Chỉ đọc dữ liệu JSON bên dưới (TUYỆT ĐỐI KHÔNG gọi tool, KHÔNG đọc/sửa file trong workspace) "
-            "và trả về 1 JSON hợp lệ đúng schema được yêu cầu.\n\n"
+            "và trả về 1 JSON hợp lệ đúng schema được yêu cầu.\n"
         )
         vision_rule = (
             "   - Nếu scene đã có ảnh thật (`has_image: true`) ở bài gốc hoặc bình luận, đặt `use_original_image: true` "
-            "(với bình luận đã có ảnh meme thì đặt `meme_id: null` để tránh đè meme).\n"
+            "(với bình luận đã có ảnh meme thì đặt `meme_id: null` để tránh đè meme)."
         )
 
-    return (
-        "Bạn là Đạo diễn Kịch bản TikTok chuyên chuyển thể bài viết + bình luận Threads thành video ngắn giữ chân người xem cực cao.\n"
-        f"{tool_instruction}"
-        "QUY TẮC BẮT BUỘC:\n"
-        "1. ĐỘ DÀI TỐI ƯU (RETENTION): Tổng số từ của toàn bộ `tts_text` trong các scenes PHẢI nằm trong khoảng **85–125 từ tiếng Việt (~25–40 giây)** "
-        "để tối đa tỷ lệ xem hết video.\n"
-        "2. HOOK 3 GIÂY ĐẦU (BẮT BUỘC CHO SCENE 1 — `source_type: \"post\"`):\n"
-        "   - Câu đầu tiên của `post` PHẢI ngắn gọn (**tối đa 12–15 từ**), đi thẳng vào mâu thuẫn, tình huống tréo ngoe hoặc câu hỏi gây tò mò ngay lập tức.\n"
-        "   - Cắt bỏ hoàn toàn lời chào/mào đầu dài dòng.\n"
-        "   - Toàn bộ Scene 1 KHÔNG quá **35 từ** để vào comment đầu tiên thật nhanh.\n"
-        "3. NHỊP DỰNG & LỌC COMMENT: Chỉ lấy bình luận của NGƯỜI XEM KHÁC (tuyệt đối KHÔNG lấy câu trả lời của chủ bài viết, "
-        "KHÔNG lấy câu vô nghĩa kiểu 'mình gửi ảnh rồi nha', '4K', 'hóng', 'xin link', tag tên). "
-        "Chọn **3–5 comment** đắt giá nhất, mỗi comment ngắn gọn sắc bén (ưu tiên **10–25 từ/comment**), "
-        "sắp xếp theo mạch tăng dần độ bất ngờ/tranh luận; comment cuối phải là cú chốt mặn nhất hoặc quan điểm gây tranh cãi để kéo bình luận.\n"
-        "4. TÁCH ĐÔI & ĐỒNG BỘ 1-1 VĂN BẢN MỖI SCENE:\n"
-        "   - `display_text`: Văn bản sạch hiển thị trên thẻ Threads (tối đa 3–5 dòng, không Markdown ** __ #, không URL). "
-        "Được phép sửa lỗi gõ sai dấu tiếng Việt rõ ràng theo ngữ cảnh (vd: `tụi`->`tui`, `khẩn`->`khấn`), giữ nguyên giọng văn tự nhiên.\n"
-        "   - `tts_text`: PHẢI bám sát 100% nội dung và cấu trúc của `display_text`. CHỈ ĐƯỢC PHÉP phiên âm số, ký hiệu, viết tắt, teencode "
-        "(vd: `ko`->`không`, `dc`->`được`, `500k`->`năm trăm ca`, `ngày 15`->`ngày mười lăm`, `%`->`phần trăm`, `:`->`,`). "
-        "CẤM TUYỆT ĐỐI tự thêm từ cảm thán (như `á má`, `trời ơi`, `tôi...`) hoặc viết lại câu làm sai khác với `display_text`.\n"
-        "5. ĐẠO DIỄN ÂM THANH & HÌNH ẢNH:\n"
-        "   - Chọn `bgm_mood` (`funny_upbeat`, `drama_tension`, `chill`, `sad`) và `bgm_id` khớp trong `assets_catalog.bgm`.\n"
-        "   - Bài gốc (`source_type: \"post\"`) dùng `voice_role: \"narrator\"`; nếu `post.has_image` là true thì đặt `use_original_image: true`.\n"
-        f"{vision_rule}"
-        "   - Các comment (`source_type: \"comment\"`) luân phiên `voice_role` Nam/Nữ (`comment_female_1`, `comment_male_1`, `comment_female_2`, `comment_male_2`).\n"
-        "   - Chọn `meme_id` từ `assets_catalog.memes`: CHỈ dùng **1–2 meme ngắn** ở đúng điểm nhấn để tạo pattern interrupt (KHÔNG lạm dụng gây loãng, "
-        "CHỈ cho scene không có ảnh meme bình luận), `meme_duration` từ **1.2 đến 2.2** giây, "
-        "và đặt `meme_trigger` là `\"after_tts\"` (bắt buộc chạy sau khi đọc hết câu, không bật giữa thoại).\n"
-        "   - Chọn `sfx_id` từ `assets_catalog.sfx`: nếu scene đã có `meme_id` mà meme đó có `has_audio: true` thì KHÔNG chọn SFX loại `reaction` "
-        "(chỉ được chọn tối đa SFX loại `transition` siêu ngắn đầu cảnh, hoặc để null).\n"
-        "   - `source_code` và `username` phải khớp với dữ liệu đầu vào.\n"
-        "6. CAPTION & HASHTAGS:\n"
-        "   - `caption`: 1–2 dòng ngắn gọn, tự nhiên, kết bằng 1 câu hỏi mở khơi gợi phe phái/ý kiến người xem để kéo bình luận.\n"
-        "   - `hashtags`: 3–5 hashtag tiếng Việt (không dấu hoặc có dấu) đúng ngách nội dung video, KHÔNG dùng hashtag rác như `#fyp`, `#xuhuong`, `#viral`.\n"
-        f"{extra}\n"
-        f"DỮ LIỆU ĐẦU VÀO:\n{payload_json}"
+    tpl_id = (template_id or "").strip() or THREADS_PASS1_ID
+    kwargs = {"store_path": store_path} if store_path is not None else {}
+    return prompt_library.render_template(
+        tpl_id,
+        {
+            "tool_instruction": tool_instruction,
+            "style_guide": style_guide,
+            "word_range": spec.word_range,
+            "sec_range": spec.sec_range,
+            "scene_range": spec.scene_range,
+            "banned_phrases": format_banned_phrases(),
+            "vision_rule": vision_rule,
+            "extra_instruction": extra,
+            "payload_json": payload_json,
+        },
+        **kwargs,
+    )
+
+
+def _build_critic_prompt(
+    draft_plan: AIScriptPlan,
+    post_payload: dict,
+    comments_payload: list[dict],
+    cat_compact: dict,
+    extra_instruction: str = "",
+    *,
+    target_duration: TargetDuration = DEFAULT_TARGET_DURATION,
+    story_style: StoryStyle = DEFAULT_STORY_STYLE,
+    store_path: Path | None = None,
+) -> str:
+    extra = f"\nYêu cầu bổ sung của người dùng: {extra_instruction.strip()}\n" if extra_instruction.strip() else ""
+    spec = get_duration_spec(target_duration)
+    style_guide = get_threads_style_guide(story_style, store_path=store_path)
+    draft_words = count_tts_words(draft_plan.scenes)
+    draft_json = json.dumps(draft_plan.model_dump(), ensure_ascii=False, separators=(",", ":"))
+    payload_json = json.dumps(
+        {
+            "source_data": {
+                "post": post_payload,
+                "comments": comments_payload,
+            },
+            "assets_catalog": cat_compact,
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    kwargs = {"store_path": store_path} if store_path is not None else {}
+    return prompt_library.render_template(
+        THREADS_PASS2_ID,
+        {
+            "word_range": spec.word_range,
+            "sec_range": spec.sec_range,
+            "draft_words": str(draft_words),
+            "style_guide": style_guide,
+            "banned_phrases": format_banned_phrases(),
+            "extra_instruction": extra,
+            "draft_json": draft_json,
+            "payload_json": payload_json,
+        },
+        **kwargs,
     )
 
 
@@ -418,47 +467,71 @@ def direct_script(req: DirectRequest, post_data: dict | None = None) -> dict:
 
     vision_images_sent = 0
     compact_cat = catalog.compact_for_prompt(cat)
-    if req.use_vision and labeled_images:
-        ai_runner.TMP_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="dir_sheet_", dir=ai_runner.TMP_CACHE_DIR) as sheet_dir:
-            sheet_path = image_sheet.build_contact_sheet(
-                labeled_images, Path(sheet_dir) / "media_sheet.jpg"
-            )
-            if sheet_path and sheet_path.is_file():
-                vision_prompt = _build_prompt(
-                    post_payload,
-                    comments_payload,
-                    compact_cat,
-                    req.extra_instruction,
-                    has_sheet=True,
+
+    def _run_pass1() -> AIScriptPlan:
+        nonlocal vision_images_sent
+        if req.use_vision and labeled_images:
+            ai_runner.TMP_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix="dir_sheet_", dir=ai_runner.TMP_CACHE_DIR) as sheet_dir:
+                sheet_path = image_sheet.build_contact_sheet(
+                    labeled_images, Path(sheet_dir) / "media_sheet.jpg"
                 )
-                try:
-                    plan = run_agy_director(vision_prompt, cfg, attach_files=[sheet_path])
-                    vision_images_sent = len(labeled_images)
-                except Exception as e:
-                    log.warning("AI Director vision lỗi (%s), tự chuyển sang text-only", e)
-                    text_prompt = _build_prompt(
+                if sheet_path and sheet_path.is_file():
+                    vision_prompt = _build_prompt(
                         post_payload,
                         comments_payload,
                         compact_cat,
                         req.extra_instruction,
-                        has_sheet=False,
+                        has_sheet=True,
+                        target_duration=req.target_duration,
+                        story_style=req.story_style,
+                        template_id=req.template_id,
                     )
-                    plan = run_agy_director(text_prompt, cfg)
-            else:
-                text_prompt = _build_prompt(
-                    post_payload, comments_payload, compact_cat, req.extra_instruction, has_sheet=False
-                )
-                plan = run_agy_director(text_prompt, cfg)
-    else:
-        prompt = _build_prompt(
+                    try:
+                        p = run_agy_director(vision_prompt, cfg, attach_files=[sheet_path])
+                        vision_images_sent = len(labeled_images)
+                        return p
+                    except Exception as e:
+                        log.warning("AI Director vision lỗi (%s), tự chuyển sang text-only", e)
+        text_prompt = _build_prompt(
             post_payload,
             comments_payload,
             compact_cat,
             req.extra_instruction,
             has_sheet=False,
+            target_duration=req.target_duration,
+            story_style=req.story_style,
+            template_id=req.template_id,
         )
-        plan = run_agy_director(prompt, cfg)
+        return run_agy_director(text_prompt, cfg)
+
+    def _strip_author_comments_from_plan(p: AIScriptPlan) -> AIScriptPlan:
+        if not post_author:
+            return p
+        kept = []
+        for sc in p.scenes:
+            src = src_map.get(sc.source_code) or {}
+            uname = (src.get("username") or sc.username).strip().lstrip("@").lower()
+            if sc.source_type == "comment" and uname == post_author:
+                continue
+            kept.append(sc)
+        return p.model_copy(update={"scenes": kept}) if kept else p
+
+    plan, pass_meta = run_two_pass_structured(
+        pass1_fn=_run_pass1,
+        pass2_prompt_builder=lambda draft_plan: _build_critic_prompt(
+            _strip_author_comments_from_plan(draft_plan),
+            post_payload,
+            comments_payload,
+            compact_cat,
+            req.extra_instruction,
+            target_duration=req.target_duration,
+            story_style=req.story_style,
+        ),
+        pass2_fn=lambda critic_prompt: run_agy_director(critic_prompt, cfg),
+        two_pass_polish=req.two_pass_polish,
+        label="threads_director",
+    )
 
     bgm_by_id = {b.id: b for b in cat.bgm}
     meme_by_id = {m.id: m for m in cat.memes}
@@ -602,7 +675,13 @@ def direct_script(req: DirectRequest, post_data: dict | None = None) -> dict:
         hashtags=_normalize_hashtags(plan.hashtags),
     )
 
-    warnings = _collect_warnings(segments, total_words)
+    warnings = _collect_warnings(segments, total_words, target_duration=req.target_duration)
+    if pass_meta.get("pass2_fallback"):
+        warnings.append({
+            "type": "pass2_fallback",
+            "seg_id": None,
+            "message": "Bước 2 (chuốt kịch bản) gặp lỗi/timeout — đã tự động giữ kết quả bước 1.",
+        })
     return {
         "plan": plan.model_dump(),
         "project": project.model_dump(),
@@ -612,18 +691,28 @@ def direct_script(req: DirectRequest, post_data: dict | None = None) -> dict:
             "scene_count": len(segments),
             "bgm_mood": plan.bgm_mood,
             "vision_images_sent": vision_images_sent,
+            "target_duration": req.target_duration,
+            "story_style": req.story_style,
+            "two_pass_used": pass_meta["two_pass_used"],
+            "pass2_fallback": pass_meta["pass2_fallback"],
         },
         "warnings": warnings,
     }
 
 
-def _collect_warnings(segments: list[Segment], total_words: int) -> list[dict]:
+def _collect_warnings(
+    segments: list[Segment],
+    total_words: int,
+    *,
+    target_duration: TargetDuration = DEFAULT_TARGET_DURATION,
+) -> list[dict]:
     warnings: list[dict] = []
-    if total_words < 85 or total_words > 125:
+    spec = get_duration_spec(target_duration)
+    if total_words < spec.min_words or total_words > spec.max_words:
         warnings.append({
             "type": "word_count",
             "seg_id": None,
-            "message": f"Tổng số từ hiện tại là {total_words} (khuyến nghị 85–125 từ).",
+            "message": f"Tổng số từ hiện tại là {total_words} (khuyến nghị {spec.word_range} từ / {spec.sec_range}).",
         })
     for idx, seg in enumerate(segments, start=1):
         style: Literal["post", "comment"] = "post" if seg.kind == "post" else "comment"

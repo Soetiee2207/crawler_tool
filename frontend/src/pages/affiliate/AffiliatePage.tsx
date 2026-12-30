@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Check, CheckCircle2, Package } from "lucide-react";
 import { toast } from "sonner";
+import { DEFAULT_DIRECTOR_OPTIONS } from "@/components/shared/DirectorOptionsBar";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -12,6 +13,7 @@ import type {
   AffiliateProduct,
   AffiliateProductDetail,
   AffiliateVaultItem,
+  DirectorOptions,
   MaterialsBundle,
   SfxAsset,
   VoiceInfo,
@@ -28,6 +30,7 @@ interface AffiliatePageProps {
   music: MaterialsBundle["music"];
   sfxAssets: SfxAsset[];
   onRenderStarted: () => void;
+  onOpenPromptLibrary?: () => void;
 }
 
 type StepKey = "ingest" | "vault" | "fusion";
@@ -48,6 +51,7 @@ export function AffiliatePage({
   music,
   sfxAssets,
   onRenderStarted,
+  onOpenPromptLibrary,
 }: AffiliatePageProps) {
   const [products, setProducts] = useState<AffiliateProduct[]>([]);
   const [selectedPid, setSelectedPid] = useState("");
@@ -70,6 +74,7 @@ export function AffiliatePage({
   const [approveProof, setApproveProof] = useState<File | null>(null);
 
   const [extraNote, setExtraNote] = useState("");
+  const [directorOpts, setDirectorOpts] = useState<DirectorOptions>(DEFAULT_DIRECTOR_OPTIONS);
   const [directing, setDirecting] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [preset, setPreset] = useState<"visual_subtitle" | "top_compact" | "center" | "bottom_compact">("visual_subtitle");
@@ -282,9 +287,10 @@ export function AffiliatePage({
     setDirecting(true);
     try {
       await handleSaveIngest();
-      const res = await api.affDirect(selectedPid, extraNote);
+      const res = await api.affDirect(selectedPid, extraNote, directorOpts);
       setDetail((prev) => (prev ? { ...prev, draft: res } : prev));
-      toast.success(`AI đã tạo kịch bản ${res.stats.word_count} từ`);
+      const p2Note = res.stats.pass2_fallback ? " (fallback bước 1)" : res.stats.two_pass_used ? " (2 bước)" : "";
+      toast.success(`AI đã tạo kịch bản ${res.stats.word_count} từ${p2Note}`);
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -449,6 +455,9 @@ export function AffiliatePage({
                 sfxAssets={sfxAssets}
                 extraNote={extraNote}
                 onExtraNoteChange={setExtraNote}
+                directorOpts={directorOpts}
+                onDirectorOptsChange={setDirectorOpts}
+                onOpenPromptLibrary={onOpenPromptLibrary}
                 directing={directing}
                 savingDraft={savingDraft}
                 preset={preset}

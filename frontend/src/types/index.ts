@@ -329,6 +329,31 @@ export interface AiWarning {
   message: string;
 }
 
+export type TargetDuration = "short" | "standard" | "deep";
+export type StoryStyle = "auto" | "drama_story" | "sarcastic_roast" | "debate_2_sides" | "deep_insight";
+
+export interface DirectorOptions {
+  target_duration: TargetDuration;
+  story_style: StoryStyle;
+  two_pass_polish: boolean;
+  template_id?: string | null;
+}
+
+export type TemplateStage = "pass1" | "pass2" | "style";
+
+export interface PromptTemplate {
+  id: string;
+  scope: string;
+  stage: TemplateStage;
+  name: string;
+  description: string;
+  placeholders: string[];
+  content: string;
+  is_builtin: boolean;
+  is_customized: boolean;
+  updated_at?: number | null;
+}
+
 export interface AiDirectResult {
   plan: {
     title: string;
@@ -336,6 +361,7 @@ export interface AiDirectResult {
     bgm_id?: string | null;
     caption?: string;
     hashtags?: string[];
+    hook_candidates?: string[];
     scenes: unknown[];
   };
   project: Project;
@@ -345,6 +371,10 @@ export interface AiDirectResult {
     scene_count: number;
     bgm_mood: BgmMood;
     vision_images_sent?: number;
+    target_duration?: TargetDuration;
+    story_style?: StoryStyle;
+    two_pass_used?: boolean;
+    pass2_fallback?: boolean;
   };
   warnings: AiWarning[];
 }
@@ -510,12 +540,18 @@ export interface AffiliateDraftSummary {
     extra_texts?: AffiliateExtraText[];
     caption?: string;
     hashtags?: string[];
+    target_duration?: TargetDuration;
+    story_style?: StoryStyle;
     scenes: AffiliateSceneDraft[];
   };
   stats: {
     word_count: number;
     estimated_duration: number;
     scene_count: number;
+    target_duration?: TargetDuration;
+    story_style?: StoryStyle;
+    two_pass_used?: boolean;
+    pass2_fallback?: boolean;
   };
   risky_claims: {
     scene_index: number;

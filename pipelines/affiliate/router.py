@@ -18,6 +18,12 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
+from core.director_presets import (
+    DEFAULT_STORY_STYLE,
+    DEFAULT_TARGET_DURATION,
+    StoryStyle,
+    TargetDuration,
+)
 from core.jobs import JobManager
 from core.spec import CardLayoutPreset
 from .fusion_director import (
@@ -121,6 +127,10 @@ class VaultSelectRequest(BaseModel):
 
 class AffiliateDirectRequest(BaseModel):
     extra_instruction: str = ""
+    target_duration: TargetDuration = DEFAULT_TARGET_DURATION
+    story_style: StoryStyle = DEFAULT_STORY_STYLE
+    two_pass_polish: bool = True
+    template_id: str | None = None
 
 
 class AffiliateRenderRequest(BaseModel):
@@ -504,6 +514,10 @@ def create_router(jobs: JobManager | None = None, base_dir: Path | None = None) 
                 generate_fusion_draft,
                 pid,
                 extra_instruction=req.extra_instruction,
+                target_duration=req.target_duration,
+                story_style=req.story_style,
+                two_pass_polish=req.two_pass_polish,
+                template_id=req.template_id,
                 base_dir=base_dir,
             )
         except ValueError as e:

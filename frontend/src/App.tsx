@@ -37,6 +37,16 @@ export default function App() {
   const [jobs, setJobs] = useState<JobInfo[]>([]);
   const [projectsList, setProjectsList] = useState<ProjectSummary[]>([]);
   const [project, setProject] = useState<Project | null>(null);
+  const [catalogInitialSubTab, setCatalogInitialSubTab] = useState<string>("memes");
+  const [catalogPromptScope, setCatalogPromptScope] = useState<string>("all");
+  const [catalogMountKey, setCatalogMountKey] = useState(0);
+
+  function openPromptLibrary(scope: "threads" | "affiliate" | "all" = "all") {
+    setCatalogInitialSubTab("prompts");
+    setCatalogPromptScope(scope);
+    setCatalogMountKey((k) => k + 1);
+    setTab("catalog");
+  }
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -242,6 +252,7 @@ export default function App() {
                 }
               }}
               onManualCreate={handleManualCreate}
+              onOpenPromptLibrary={() => openPromptLibrary("threads")}
             />
           )}
           {tab === "review" && (
@@ -256,6 +267,7 @@ export default function App() {
               onOpenTimeline={() => setTab("editor")}
               onGotoLibrary={() => setTab("library")}
               onRenderStarted={() => refreshJobs()}
+              onOpenPromptLibrary={() => openPromptLibrary("threads")}
             />
           )}
           {tab === "editor" && (
@@ -277,16 +289,20 @@ export default function App() {
               music={materials?.music || []}
               sfxAssets={catalog?.sfx || []}
               onRenderStarted={() => refreshJobs()}
+              onOpenPromptLibrary={() => openPromptLibrary("affiliate")}
             />
           )}
           {tab === "catalog" && (
             <AssetsCatalogPage
+              key={catalogMountKey}
               catalog={catalog}
               materials={materials}
               onCatalogUpdated={setCatalog}
               onRefreshAssets={refreshMaterialsAndCatalog}
               voices={voices}
               onCrawlStarted={refreshJobs}
+              initialSubTab={catalogInitialSubTab}
+              defaultPromptScope={catalogPromptScope}
             />
           )}
           {tab === "videos" && <VideosPage />}

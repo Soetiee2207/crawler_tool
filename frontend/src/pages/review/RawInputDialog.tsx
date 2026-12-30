@@ -1,25 +1,31 @@
 import { useState } from "react";
 import { Loader2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
+import {
+  DEFAULT_DIRECTOR_OPTIONS,
+  DirectorOptionsBar,
+} from "@/components/shared/DirectorOptionsBar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { InfoTip } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
-import type { Project } from "@/types";
+import type { DirectorOptions, Project } from "@/types";
 
 interface RawInputDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onGenerated: (project: Project, stats: { scene_count: number; word_count: number }) => void;
+  onOpenPromptLibrary?: () => void;
 }
 
-export function RawInputDialog({ open, onOpenChange, onGenerated }: RawInputDialogProps) {
+export function RawInputDialog({ open, onOpenChange, onGenerated, onOpenPromptLibrary }: RawInputDialogProps) {
   const [rawUser, setRawUser] = useState("tac_gia");
   const [rawPost, setRawPost] = useState("");
   const [rawComments, setRawComments] = useState("");
   const [rawExtra, setRawExtra] = useState("");
+  const [directorOpts, setDirectorOpts] = useState<DirectorOptions>(DEFAULT_DIRECTOR_OPTIONS);
   const [generating, setGenerating] = useState(false);
 
   async function handleGenerate() {
@@ -34,6 +40,9 @@ export function RawInputDialog({ open, onOpenChange, onGenerated }: RawInputDial
         raw_post_text: rawPost,
         raw_comments_text: rawComments,
         extra_instruction: rawExtra,
+        target_duration: directorOpts.target_duration,
+        story_style: directorOpts.story_style,
+        two_pass_polish: directorOpts.two_pass_polish,
       });
       onGenerated(res.project, { scene_count: res.stats.scene_count, word_count: res.stats.word_count });
       onOpenChange(false);
@@ -50,7 +59,7 @@ export function RawInputDialog({ open, onOpenChange, onGenerated }: RawInputDial
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-primary" /> Tạo kịch bản AI từ nội dung thô
-            <InfoTip text="Dán bài Threads và 10–30 comment thô (mỗi dòng 1 comment, dạng '@user: nội dung'). AI sẽ lọc 4–6 comment hay nhất và viết lại kịch bản 110–160 từ." />
+            <InfoTip text="Dán bài Threads và 10–30 comment thô (mỗi dòng 1 comment, dạng '@user: nội dung'). AI dựng kịch bản 5 nhịp theo độ dài đã chọn (mặc định 140–185 từ / ~42–55s)." />
           </DialogTitle>
         </DialogHeader>
         <div className="space-y-3">
@@ -84,6 +93,18 @@ export function RawInputDialog({ open, onOpenChange, onGenerated }: RawInputDial
               placeholder="vd: Giữ giọng cà khịa, tập trung vào comment gắt"
             />
           </div>
+          <DirectorOptionsBar
+            value={directorOpts}
+            onChange={setDirectorOpts}
+            onOpenPromptLibrary={
+              onOpenPromptLibrary
+                ? () => {
+                    onOpenChange(false);
+                    onOpenPromptLibrary();
+                  }
+                : undefined
+            }
+          />
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="outline" onClick={() => onOpenChange(false)}>
               Hủy

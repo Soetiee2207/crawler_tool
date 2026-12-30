@@ -19,6 +19,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { DirectorOptionsBar } from "@/components/shared/DirectorOptionsBar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -30,6 +31,7 @@ import type {
   AffiliateDraftSummary,
   AffiliateSceneDraft,
   AffiliateVaultItem,
+  DirectorOptions,
   MaterialsBundle,
   SfxAsset,
   VoiceInfo,
@@ -47,6 +49,9 @@ interface ScriptRenderStepProps {
   sfxAssets: SfxAsset[];
   extraNote: string;
   onExtraNoteChange: (v: string) => void;
+  directorOpts: DirectorOptions;
+  onDirectorOptsChange: (v: DirectorOptions) => void;
+  onOpenPromptLibrary?: () => void;
   directing: boolean;
   savingDraft: boolean;
   preset: LayoutPreset;
@@ -126,6 +131,9 @@ export function ScriptRenderStep({
   sfxAssets,
   extraNote,
   onExtraNoteChange,
+  directorOpts,
+  onDirectorOptsChange,
+  onOpenPromptLibrary,
   directing,
   savingDraft,
   preset,
@@ -547,69 +555,79 @@ export function ScriptRenderStep({
     <div className="space-y-3">
       {/* Studio Top Bar */}
       <Card>
-        <CardContent className="p-2.5 flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 pr-2 border-r">
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-8 w-8 p-0"
-              disabled={!undoStack.canUndo}
-              onClick={handleUndo}
-              title="Hoàn tác (Ctrl+Z)"
-            >
-              <Undo2 className="h-4 w-4" />
+        <CardContent className="p-2.5 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 pr-2 border-r">
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 w-8 p-0"
+                disabled={!undoStack.canUndo}
+                onClick={handleUndo}
+                title="Hoàn tác (Ctrl+Z)"
+              >
+                <Undo2 className="h-4 w-4" />
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 w-8 p-0"
+                disabled={!undoStack.canRedo}
+                onClick={handleRedo}
+                title="Làm lại (Ctrl+Y)"
+              >
+                <Redo2 className="h-4 w-4" />
+              </Button>
+            </div>
+
+            <Input
+              value={extraNote}
+              onChange={(e) => onExtraNoteChange(e.target.value)}
+              placeholder="Yêu cầu thêm cho AI Fusion (tùy chọn)..."
+              className="h-8 flex-1 min-w-[180px] text-xs"
+            />
+            <Button size="sm" variant="secondary" onClick={onDirect} disabled={directing}>
+              {directing ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : <Sparkles className="h-3.5 w-3.5 mr-1" />}
+              AI Tạo kịch bản
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-8 w-8 p-0"
-              disabled={!undoStack.canRedo}
-              onClick={handleRedo}
-              title="Làm lại (Ctrl+Y)"
-            >
-              <Redo2 className="h-4 w-4" />
-            </Button>
+
+            {draft && (
+              <>
+                <span className="text-[11px] text-muted-foreground flex items-center gap-1 px-1">
+                  {saveState === "saving" ? (
+                    <>
+                      <Loader2 className="h-3 w-3 animate-spin" /> Đang lưu...
+                    </>
+                  ) : saveState === "error" ? (
+                    <span className="text-destructive">Lỗi tự lưu</span>
+                  ) : (
+                    <>
+                      <Check className="h-3 w-3 text-emerald-500" /> Đã lưu
+                    </>
+                  )}
+                </span>
+                <Button size="sm" variant="outline" onClick={() => onSaveDraft(draft)} disabled={savingDraft}>
+                  <Save className="h-3.5 w-3.5 mr-1" /> Lưu
+                </Button>
+                <Button size="sm" variant="outline" disabled={!canRender || previewing} onClick={onPreview}>
+                  {previewing ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : <Eye className="h-3.5 w-3.5 mr-1" />}
+                  Preview
+                </Button>
+                <Button size="sm" disabled={!canRender || rendering} onClick={onRender}>
+                  {rendering ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : <Film className="h-3.5 w-3.5 mr-1" />}
+                  Xuất MP4
+                </Button>
+              </>
+            )}
           </div>
-
-          <Input
-            value={extraNote}
-            onChange={(e) => onExtraNoteChange(e.target.value)}
-            placeholder="Yêu cầu thêm cho AI Fusion (tùy chọn)..."
-            className="h-8 flex-1 min-w-[180px] text-xs"
-          />
-          <Button size="sm" variant="secondary" onClick={onDirect} disabled={directing}>
-            {directing ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : <Sparkles className="h-3.5 w-3.5 mr-1" />}
-            AI Tạo kịch bản
-          </Button>
-
-          {draft && (
-            <>
-              <span className="text-[11px] text-muted-foreground flex items-center gap-1 px-1">
-                {saveState === "saving" ? (
-                  <>
-                    <Loader2 className="h-3 w-3 animate-spin" /> Đang lưu...
-                  </>
-                ) : saveState === "error" ? (
-                  <span className="text-destructive">Lỗi tự lưu</span>
-                ) : (
-                  <>
-                    <Check className="h-3 w-3 text-emerald-500" /> Đã lưu
-                  </>
-                )}
-              </span>
-              <Button size="sm" variant="outline" onClick={() => onSaveDraft(draft)} disabled={savingDraft}>
-                <Save className="h-3.5 w-3.5 mr-1" /> Lưu
-              </Button>
-              <Button size="sm" variant="outline" disabled={!canRender || previewing} onClick={onPreview}>
-                {previewing ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : <Eye className="h-3.5 w-3.5 mr-1" />}
-                Preview
-              </Button>
-              <Button size="sm" disabled={!canRender || rendering} onClick={onRender}>
-                {rendering ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : <Film className="h-3.5 w-3.5 mr-1" />}
-                Xuất MP4
-              </Button>
-            </>
-          )}
+          <div className="pt-2 border-t flex flex-wrap items-center gap-2">
+            <DirectorOptionsBar
+              value={directorOpts}
+              onChange={onDirectorOptsChange}
+              compact
+              onOpenPromptLibrary={onOpenPromptLibrary}
+            />
+          </div>
         </CardContent>
       </Card>
 

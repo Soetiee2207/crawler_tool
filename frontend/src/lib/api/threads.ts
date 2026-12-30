@@ -6,6 +6,8 @@ import type {
   Project,
   ProjectSummary,
   Segment,
+  StoryStyle,
+  TargetDuration,
   ThreadPost,
   VideoRecord,
 } from "@/types";
@@ -49,6 +51,10 @@ export const threadsApi = {
     raw_post_text?: string;
     raw_comments_text?: string;
     extra_instruction?: string;
+    target_duration?: TargetDuration;
+    story_style?: StoryStyle;
+    two_pass_polish?: boolean;
+    template_id?: string | null;
   }) => request<AiDirectResult>("/api/ai/direct", { method: "POST", json: body }),
   checkPacing: (body: { segments: Segment[]; voice: string; precision: "fp32" | "int8"; speed: number }) =>
     request<{ items: PacingItem[] }>("/api/ai/check-pacing", { method: "POST", json: body }),

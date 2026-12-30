@@ -3,6 +3,7 @@ import { Download, Loader2, Play, RefreshCw, Save, Sparkles, Trash2, Upload } fr
 import { toast } from "sonner";
 import { AudioPlayButton } from "@/components/shared/AudioPlayButton";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { PromptLibraryPanel } from "@/components/shared/PromptLibraryPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -22,6 +23,8 @@ interface AssetsCatalogPageProps {
   onRefreshAssets?: () => Promise<void>;
   voices: VoiceInfo[];
   onCrawlStarted?: () => void;
+  initialSubTab?: string;
+  defaultPromptScope?: string;
 }
 
 type MemeFilter = "all" | "missing_context" | "opaque_box" | "has_audio";
@@ -33,7 +36,10 @@ export function AssetsCatalogPage({
   onRefreshAssets,
   voices,
   onCrawlStarted,
+  initialSubTab = "memes",
+  defaultPromptScope = "all",
 }: AssetsCatalogPageProps) {
+  const [subTab, setSubTab] = useState(initialSubTab);
   const [search, setSearch] = useState("");
   const [memeFilter, setMemeFilter] = useState<MemeFilter>("all");
   const [dirty, setDirty] = useState(false);
@@ -221,13 +227,14 @@ export function AssetsCatalogPage({
         </CardContent>
       </Card>
 
-      <Tabs defaultValue="memes">
+      <Tabs value={subTab} onValueChange={setSubTab}>
         <TabsList>
           <TabsTrigger value="memes">Memes ({filteredMemes.length})</TabsTrigger>
           <TabsTrigger value="sfx">SFX ({filteredSfx.length})</TabsTrigger>
           <TabsTrigger value="bgm">Nhạc nền ({catalog.bgm.length})</TabsTrigger>
           <TabsTrigger value="backgrounds">Video nền ({backgrounds.length})</TabsTrigger>
           <TabsTrigger value="voices">Giọng đọc ({Object.keys(catalog.voices).length})</TabsTrigger>
+          <TabsTrigger value="prompts">Kho kịch bản AI</TabsTrigger>
         </TabsList>
 
         <TabsContent value="memes" className="space-y-2.5">
@@ -534,6 +541,9 @@ export function AssetsCatalogPage({
             </div>
           </Card>
         </TabsContent>
+      <TabsContent value="prompts">
+        <PromptLibraryPanel defaultScope={defaultPromptScope} />
+      </TabsContent>
       </Tabs>
 
       {/* Crawl Dialog */}

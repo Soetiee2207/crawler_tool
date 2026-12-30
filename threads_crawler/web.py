@@ -13,8 +13,11 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from core import PROJECT_ROOT, catalog, cleanup, config, media, renderer, tts
+from pydantic import BaseModel, Field
+
+from core import PROJECT_ROOT, catalog, cleanup, config, media, prompt_library, renderer, tts
 from core.jobs import JobManager
+from pipelines.threads import prompts as _threads_prompts  # noqa: F401
 from pipelines.threads.crawler import DEFAULT_PROFILE_DIR
 from pipelines.threads.paths import resolve_data_dir
 from pipelines.threads.router import create_router as create_threads_router
@@ -34,6 +37,22 @@ class NoCacheStaticFiles(StaticFiles):
         resp = super().file_response(*args, **kwargs)
         resp.headers["Cache-Control"] = "no-cache"
         return resp
+
+
+class _PromptTemplateUpdateBody(BaseModel):
+    content: str
+    name: str | None = None
+    description: str | None = None
+
+
+class _PromptTemplateCreateBody(BaseModel):
+    scope: str
+    stage: prompt_library.TemplateStage = "pass1"
+    name: str
+    content: str
+    description: str = ""
+    placeholders: list[str] | None = None
+    template_id: str | None = None
 
 
 def code_stamp() -> float:
@@ -207,6 +226,65 @@ def create_app(data_dir: Path | None = None, profile: Path = DEFAULT_PROFILE_DIR
     def rescan_catalog():
         return catalog.scan_and_merge_catalog().model_dump()
 
+    # ── Prompt Library (Kho kịch bản AI) ─────────────────────────────────────
+
+    @app.get("/api/prompt-templates")
+    def list_prompt_templates(scope: str | None = None, stage: prompt_library.TemplateStage | None = None):
+        return [t.model_dump() for t in prompt_library.list_templates(scope=scope, stage=stage)]
+
+    @app.get("/api/prompt-templates/{template_id}")
+    def get_prompt_template(template_id: str):
+        try:
+            return prompt_library.get_template(template_id).model_dump()
+        except KeyError as e:
+            raise HTTPException(404, str(e))
+
+    @app.put("/api/prompt-templates/{template_id}")
+    def update_prompt_template(template_id: str, body: _PromptTemplateUpdateBody):
+        try:
+            return prompt_library.update_template(
+                template_id,
+                content=body.content,
+                name=body.name,
+                description=body.description,
+            ).model_dump()
+        except KeyError as e:
+            raise HTTPException(404, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/prompt-templates")
+    def create_prompt_template(body: _PromptTemplateCreateBody):
+        try:
+            return prompt_library.create_template(
+                scope=body.scope,
+                stage=body.stage,
+                name=body.name,
+                content=body.content,
+                description=body.description,
+                placeholders=body.placeholders,
+                template_id=body.template_id,
+            ).model_dump()
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/prompt-templates/{template_id}/reset")
+    def reset_prompt_template(template_id: str):
+        try:
+            return prompt_library.reset_template(template_id).model_dump()
+        except KeyError as e:
+            raise HTTPException(404, str(e))
+
+    @app.delete("/api/prompt-templates/{template_id}")
+    def delete_prompt_template(template_id: str):
+        try:
+            prompt_library.delete_template(template_id)
+            return {"ok": True, "id": template_id}
+        except KeyError as e:
+            raise HTTPException(404, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
     @app.post("/api/assets/crawl/memescreens")
     def start_crawl_memescreens(req: dict):
         from core.asset_crawlers.memescreens import MemeScreensCrawlOptions, crawl_memescreens
@@ -266,6 +344,7 @@ def create_app(data_dir: Path | None = None, profile: Path = DEFAULT_PROFILE_DIR
     app.include_router(create_threads_router(resolved_data, profile, jobs, store, started_stamp, code_stamp))
 
     try:
+        from pipelines.affiliate.fusion_director import prompts as _affiliate_prompts  # noqa: F401
         from pipelines.affiliate.paths import WORKSPACE_DIR as AFF_WORKSPACE_DIR
         from pipelines.affiliate.router import create_router as create_affiliate_router
 

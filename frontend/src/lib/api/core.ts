@@ -1,4 +1,13 @@
-import type { AppConfig, AssetCatalog, JobInfo, MaterialsBundle, StorageStats, VoiceInfo } from "@/types";
+import type {
+  AppConfig,
+  AssetCatalog,
+  JobInfo,
+  MaterialsBundle,
+  PromptTemplate,
+  StorageStats,
+  TemplateStage,
+  VoiceInfo,
+} from "@/types";
 import { request } from "./client";
 
 export type MaterialKind = "memes" | "music" | "sfx" | "backgrounds";
@@ -65,4 +74,27 @@ export const coreApi = {
     sfx_category_filter: string;
     auto_tag_ai: boolean;
   }) => request<JobInfo>("/api/assets/crawl/audibleatlas", { method: "POST", json: body }),
+
+  // Prompt Library
+  getPromptTemplates: (scope?: string, stage?: TemplateStage) => {
+    const qs = new URLSearchParams();
+    if (scope) qs.set("scope", scope);
+    if (stage) qs.set("stage", stage);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<PromptTemplate[]>(`/api/prompt-templates${suffix}`);
+  },
+  updatePromptTemplate: (id: string, body: { content: string; name?: string; description?: string }) =>
+    request<PromptTemplate>(`/api/prompt-templates/${encodeURIComponent(id)}`, { method: "PUT", json: body }),
+  createPromptTemplate: (body: {
+    scope: string;
+    stage: TemplateStage;
+    name: string;
+    content: string;
+    description?: string;
+    placeholders?: string[];
+  }) => request<PromptTemplate>("/api/prompt-templates", { method: "POST", json: body }),
+  resetPromptTemplate: (id: string) =>
+    request<PromptTemplate>(`/api/prompt-templates/${encodeURIComponent(id)}/reset`, { method: "POST" }),
+  deletePromptTemplate: (id: string) =>
+    request<{ ok: boolean; id: string }>(`/api/prompt-templates/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };

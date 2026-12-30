@@ -4,6 +4,10 @@ import { toast } from "sonner";
 import type { PickerOption } from "@/components/shared/AssetCombobox";
 import { CaptionHashtagsBox } from "@/components/shared/CaptionHashtagsBox";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import {
+  DEFAULT_DIRECTOR_OPTIONS,
+  DirectorOptionsBar,
+} from "@/components/shared/DirectorOptionsBar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -14,6 +18,7 @@ import { api } from "@/lib/api";
 import { countWords } from "@/lib/utils";
 import type {
   AssetCatalog,
+  DirectorOptions,
   MaterialsBundle,
   PacingItem,
   Project,
@@ -36,6 +41,7 @@ interface ReviewPageProps {
   onOpenTimeline: () => void;
   onGotoLibrary: () => void;
   onRenderStarted: (jobId: number) => void;
+  onOpenPromptLibrary?: () => void;
 }
 
 export function ReviewPage({
@@ -49,6 +55,7 @@ export function ReviewPage({
   onOpenTimeline,
   onGotoLibrary,
   onRenderStarted,
+  onOpenPromptLibrary,
 }: ReviewPageProps) {
   const [pacingMap, setPacingMap] = useState<Record<string, PacingItem>>({});
   const [checkingPacing, setCheckingPacing] = useState(false);
@@ -60,6 +67,7 @@ export function ReviewPage({
   const [rawOpen, setRawOpen] = useState(false);
   const [regenOpen, setRegenOpen] = useState(false);
   const [regenNote, setRegenNote] = useState("");
+  const [regenOpts, setRegenOpts] = useState<DirectorOptions>(DEFAULT_DIRECTOR_OPTIONS);
   const [regenerating, setRegenerating] = useState(false);
   const [cardPreviewUrl, setCardPreviewUrl] = useState<string | null>(null);
   const [cardPreviewTitle, setCardPreviewTitle] = useState("");
@@ -307,7 +315,13 @@ export function ReviewPage({
     if (!postCode) return;
     setRegenerating(true);
     try {
-      const res = await api.aiDirect({ post_code: postCode, extra_instruction: regenNote });
+      const res = await api.aiDirect({
+        post_code: postCode,
+        extra_instruction: regenNote,
+        target_duration: regenOpts.target_duration,
+        story_style: regenOpts.story_style,
+        two_pass_polish: regenOpts.two_pass_polish,
+      });
       onProjectChange(res.project);
       setPacingMap({});
       setRegenOpen(false);
@@ -500,6 +514,7 @@ export function ReviewPage({
       <RawInputDialog
         open={rawOpen}
         onOpenChange={setRawOpen}
+        onOpenPromptLibrary={onOpenPromptLibrary}
         onGenerated={(proj, stats) => {
           onProjectChange(proj);
           setPacingMap({});
@@ -526,6 +541,19 @@ export function ReviewPage({
                 autoFocus
               />
             </div>
+            <DirectorOptionsBar
+              value={regenOpts}
+              onChange={setRegenOpts}
+              compact
+              onOpenPromptLibrary={
+                onOpenPromptLibrary
+                  ? () => {
+                      setRegenOpen(false);
+                      onOpenPromptLibrary();
+                    }
+                  : undefined
+              }
+            />
             <div className="flex justify-end gap-2">
               <Button variant="outline" size="sm" onClick={() => setRegenOpen(false)}>
                 Hủy

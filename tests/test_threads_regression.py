@@ -266,8 +266,9 @@ class ThreadsRegressionSmokeTests(unittest.TestCase):
             captured = {}
 
             def fake_run(prompt, cfg, *, attach_files=None):
-                captured["attach_files"] = list(attach_files or [])
-                captured["prompt"] = prompt
+                if "attach_files" not in captured:
+                    captured["attach_files"] = list(attach_files or [])
+                    captured["prompt"] = prompt
                 return director.AIScriptPlan(
                     title="Top 10 meme test",
                     bgm_mood="funny_upbeat",
@@ -342,7 +343,7 @@ class ThreadsRegressionSmokeTests(unittest.TestCase):
             with patch("pipelines.threads.director.run_agy_director", side_effect=fake_run):
                 res = director.direct_script(director.DirectRequest(post_code="P_FB"), post_data=fake_post)
 
-            self.assertEqual(calls, [True, False])
+            self.assertEqual(calls, [True, False, False])
             self.assertEqual(res["stats"]["vision_images_sent"], 0)
             self.assertEqual(res["project"]["name"], "Fallback OK")
 
@@ -399,7 +400,8 @@ class ThreadsRegressionSmokeTests(unittest.TestCase):
             captured = {}
 
             def fake_run(prompt, cfg, *, attach_files=None):
-                captured["prompt"] = prompt
+                captured.setdefault("prompt", prompt)
+                captured.setdefault("prompts", []).append(prompt)
                 # Even if AI somehow emitted OP_CMT_1 as a comment, guardrail must strip it
                 return director.AIScriptPlan(
                     title="Filter OP comment",

@@ -92,16 +92,17 @@ class Stage2PromptRulesTests(unittest.TestCase):
         comments = [{"source_code": "c1", "username": "u2", "text": "cmt", "likes": 50, "has_image": False}]
         for has_sheet in (False, True):
             prompt = threads_director._build_prompt(post, comments, {}, has_sheet=has_sheet)
-            self.assertIn("85–125", prompt)
-            self.assertIn("12–15 từ", prompt)
-            self.assertIn("35 từ", prompt)
-            self.assertIn("3–5 comment", prompt)
+            self.assertIn("140–185", prompt)
+            self.assertIn("Open Loop", prompt)
+            self.assertIn("Re-hook", prompt)
             self.assertIn("1.2 đến 2.2", prompt)
             self.assertIn("caption", prompt)
             self.assertIn("hashtags", prompt)
             self.assertIn("#fyp", prompt)
             if has_sheet:
                 self.assertIn("media_sheet.jpg", prompt)
+        short_prompt = threads_director._build_prompt(post, comments, {}, target_duration="short")
+        self.assertIn("95–125", short_prompt)
 
     def test_affiliate_prompt_contains_ugc_hook_retention_and_caption_rules(self):
         src = ProductSource(
@@ -113,14 +114,18 @@ class Stage2PromptRulesTests(unittest.TestCase):
             shop_reviews=["Gió mạnh, hơi ồn số 3"],
         )
         prompt = _build_fusion_prompt(src, {})
-        self.assertIn("75 đến 110 từ", prompt)
-        self.assertIn("12–16 từ", prompt)
+        self.assertIn("140–185", prompt)
+        self.assertIn("15 từ", prompt)
+        self.assertIn("Open Loop", prompt)
+        self.assertIn("Re-hook", prompt)
         self.assertIn("Hôm nay mình review", prompt)
         self.assertIn("ai nên mua / ai không nên mua", prompt)
         self.assertIn("chữa khỏi", prompt)
         self.assertIn("caption", prompt)
         self.assertIn("hashtags", prompt)
         self.assertIn("#fyp", prompt)
+        short_prompt = _build_fusion_prompt(src, {}, target_duration="short")
+        self.assertIn("95–125", short_prompt)
 
 
 class Stage2DirectorFlowTests(unittest.TestCase):

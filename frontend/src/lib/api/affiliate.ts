@@ -3,6 +3,7 @@ import type {
   AffiliateProduct,
   AffiliateProductDetail,
   AffiliateVaultItem,
+  DirectorOptions,
   JobInfo,
 } from "@/types";
 import { request } from "./client";
@@ -119,10 +120,16 @@ export const affiliateApi = {
     request<{ text: string }>(
       `/api/affiliate/products/${encodeURIComponent(pid)}/vault/${encodeURIComponent(vid)}/dm-template`
     ),
-  affDirect: (pid: string, extra_instruction = "") =>
+  affDirect: (pid: string, extra_instruction = "", opts?: Partial<DirectorOptions>) =>
     request<AffiliateDraftSummary>(`/api/affiliate/products/${encodeURIComponent(pid)}/direct`, {
       method: "POST",
-      json: { extra_instruction },
+      json: {
+        extra_instruction,
+        ...(opts?.target_duration ? { target_duration: opts.target_duration } : {}),
+        ...(opts?.story_style ? { story_style: opts.story_style } : {}),
+        ...(typeof opts?.two_pass_polish === "boolean" ? { two_pass_polish: opts.two_pass_polish } : {}),
+        ...(opts?.template_id ? { template_id: opts.template_id } : {}),
+      },
     }),
   affSaveDraft: (pid: string, draft: AffiliateDraftSummary["draft"]) =>
     request<AffiliateDraftSummary>(`/api/affiliate/products/${encodeURIComponent(pid)}/draft`, {

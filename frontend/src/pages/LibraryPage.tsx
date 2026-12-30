@@ -14,6 +14,10 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import {
+  DEFAULT_DIRECTOR_OPTIONS,
+  DirectorOptionsBar,
+} from "@/components/shared/DirectorOptionsBar";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,16 +28,23 @@ import { NativeSelect } from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { fmtCount } from "@/lib/utils";
 import { RawInputDialog } from "@/pages/review/RawInputDialog";
-import type { Project, ProjectSummary, ThreadPost } from "@/types";
+import type { DirectorOptions, Project, ProjectSummary, ThreadPost } from "@/types";
 
 interface LibraryPageProps {
   projectsList?: ProjectSummary[];
   onAiCreated: (project: Project) => void;
   onOpenDraft?: (id: string) => void;
   onManualCreate: (items: { code: string; reply_codes: string[] }[]) => void;
+  onOpenPromptLibrary?: () => void;
 }
 
-export function LibraryPage({ projectsList = [], onAiCreated, onOpenDraft, onManualCreate }: LibraryPageProps) {
+export function LibraryPage({
+  projectsList = [],
+  onAiCreated,
+  onOpenDraft,
+  onManualCreate,
+  onOpenPromptLibrary,
+}: LibraryPageProps) {
   const [queries, setQueries] = useState<{ query: string; count: number }[]>([]);
   const [posts, setPosts] = useState<ThreadPost[]>([]);
   const [total, setTotal] = useState(0);
@@ -48,6 +59,7 @@ export function LibraryPage({ projectsList = [], onAiCreated, onOpenDraft, onMan
   const [loading, setLoading] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [aiBusyCode, setAiBusyCode] = useState<string | null>(null);
+  const [directorOpts, setDirectorOpts] = useState<DirectorOptions>(DEFAULT_DIRECTOR_OPTIONS);
   const [detailPost, setDetailPost] = useState<ThreadPost | null>(null);
   const [pickedReplies, setPickedReplies] = useState<Set<string>>(new Set());
   const [rawOpen, setRawOpen] = useState(false);
@@ -113,7 +125,12 @@ export function LibraryPage({ projectsList = [], onAiCreated, onOpenDraft, onMan
   async function handleAiDirect(code: string) {
     setAiBusyCode(code);
     try {
-      const res = await api.aiDirect({ post_code: code });
+      const res = await api.aiDirect({
+        post_code: code,
+        target_duration: directorOpts.target_duration,
+        story_style: directorOpts.story_style,
+        two_pass_polish: directorOpts.two_pass_polish,
+      });
       onAiCreated(res.project);
       const visCount = res.stats.vision_images_sent || 0;
       const visNote = visCount > 0 ? ` • AI đã xem ${visCount} ảnh` : "";
@@ -255,6 +272,15 @@ export function LibraryPage({ projectsList = [], onAiCreated, onOpenDraft, onMan
             <Button size="xs" variant={min10Replies ? "default" : "outline"} onClick={() => setMin10Replies((v) => !v)}>
               ≥ 10 bình luận
             </Button>
+          </div>
+          <div className="pt-2 border-t flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-medium text-muted-foreground">Cấu hình AI dựng:</span>
+            <DirectorOptionsBar
+              value={directorOpts}
+              onChange={setDirectorOpts}
+              compact
+              onOpenPromptLibrary={onOpenPromptLibrary}
+            />
           </div>
         </CardContent>
       </Card>
@@ -508,6 +534,7 @@ export function LibraryPage({ projectsList = [], onAiCreated, onOpenDraft, onMan
       <RawInputDialog
         open={rawOpen}
         onOpenChange={setRawOpen}
+        onOpenPromptLibrary={onOpenPromptLibrary}
         onGenerated={(proj, stats) => {
           onAiCreated(proj);
           toast.success(`Đã dựng ${stats.scene_count} cảnh (${stats.word_count} từ)`);
