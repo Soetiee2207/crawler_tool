@@ -22,8 +22,10 @@ from .spec import (
 W, H = 1080, 1920
 FPS = 30
 TEXT_TOP = 120
-CARD_TOP = 190
+CARD_TOP = 220
 CARD_BOTTOM_MAX = 1080
+CARD_SAFE_BOTTOM = 1536  # 80% of H: keeps bottom 20% caption zone clear
+CARD_MAX_H = CARD_SAFE_BOTTOM - CARD_TOP
 MEME_ZONE_TOP = 1095
 MEME_ZONE_BOTTOM = 1595
 MEME_MIN_W = 520  # ~48% of 1080
@@ -56,19 +58,26 @@ def card_image(
     )
     if scaled and abs(seg.scale - 1) > 1e-3:
         img = img.resize((round(img.width * seg.scale), round(img.height * seg.scale)), Image.LANCZOS)
+    if img.height > CARD_MAX_H:
+        ratio = CARD_MAX_H / img.height
+        img = img.resize((max(2, round(img.width * ratio)), CARD_MAX_H), Image.LANCZOS)
     return img
 
 
 def card_xy(card: Image.Image, seg: Segment, preset: CardLayoutPreset = "center") -> tuple[int, int]:
+    max_bottom = min(CARD_SAFE_BOTTOM, WATERMARK_Y - 16)
     if preset == "top_compact":
-        y = round(140 + seg.dy)
+        y = round(CARD_TOP + seg.dy)
     elif preset == "bottom_compact":
-        y = round(max(140, WATERMARK_Y - 24 - card.height) + seg.dy)
+        y = round(max(CARD_TOP, max_bottom - card.height) + seg.dy)
     else:
         band = CARD_BOTTOM_MAX - CARD_TOP
         y = round(CARD_TOP + (band - card.height) / 2 + seg.dy)
-    if seg.dy == 0 and y + card.height > WATERMARK_Y - 16:
-        y = max(80, WATERMARK_Y - 16 - card.height)
+    if seg.dy == 0:
+        if y + card.height > max_bottom:
+            y = max_bottom - card.height
+        if y < CARD_TOP:
+            y = CARD_TOP
     return round((W - card.width) / 2 + seg.dx), y
 
 
@@ -312,6 +321,15 @@ class Timeline:
         self.segments_end = t - spec.gap if spec.segments else LEAD_IN
         self.last_tts_end = max(self.seg_read_end.values()) if self.seg_read_end else LEAD_IN
         self.total = round(self.segments_end + TAIL, 3)
+
+        # Visual display spans: first scene shows immediately at t=0.0 (zero blank intro / thumbnail)
+        # while TTS audio still starts at LEAD_IN for a clean onset.
+        starts = [self.seg[s.id][0] for s in spec.segments]
+        self.card_shows: dict[str, tuple[float, float]] = {}
+        for idx, s in enumerate(spec.segments):
+            vis_start = 0.0 if idx == 0 else starts[idx]
+            vis_end = starts[idx + 1] if idx + 1 < len(starts) else self.total
+            self.card_shows[s.id] = (vis_start, vis_end)
 
         self.memes: dict[str, tuple[float, float]] = {}
         for m in spec.memes:

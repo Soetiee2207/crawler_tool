@@ -212,7 +212,7 @@ def _build_background_filters(
         bg_start = 0.0
         i_bg = add_input("-stream_loop", "-1", "-t", f"{total + 0.5:.2f}", "-i", str(bg))
     return (
-        [f"[{i_bg}:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps={fps}{ad_chain}[v0]"],
+        [f"[{i_bg}:v]setpts=PTS-STARTPTS,scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps={fps}{ad_chain}[v0]"],
         bg_start,
         {"type": "random_loop", "path": bg_spec.path, "start": round(bg_start, 2), "anti_dup": ad_meta},
     )
@@ -250,8 +250,7 @@ def render_spec(
     sf.write(voice_path, voice, sr)
 
     on_progress(0.52, "Vẽ thẻ và chữ")
-    starts = [tl.seg[s.id][0] for s in spec.segments]
-    shows = list(zip(starts, starts[1:] + [total]))
+    shows = [tl.card_shows[s.id] for s in spec.segments]
     card_pngs = []
     badge_pngs = []
     card_boxes: dict[str, tuple[int, int, int, int]] = {}

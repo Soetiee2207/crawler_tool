@@ -27,7 +27,7 @@ GUTTER = round(12 * U)
 LINE_H = int(TEXT_SIZE * 1.4)
 POST_TEXT_W = CARD_W - 2 * PAD
 COMMENT_TEXT_W = CARD_W - 2 * PAD - AVATAR - GUTTER
-MAX_CARD_H = 1320
+MAX_CARD_H = 1250
 
 STAR_COLOR = (255, 196, 46, 255)
 
@@ -340,28 +340,53 @@ def render_card(
     page_label: str | None = None,
     badge: str | None = None,
     theme: str = "light",
+    max_h: int = MAX_CARD_H,
 ) -> Image.Image:
     """Render a social post or comment card as RGBA PNG."""
     t = THEMES.get(theme, THEMES["light"])
     comment = style == "comment"
-    f_text, f_name, f_meta, f_count = font(TEXT_SIZE), font(TEXT_SIZE, True), font(TEXT_SIZE), font(round(14 * U))
+    f_name, f_meta, f_count = font(TEXT_SIZE, True), font(TEXT_SIZE), font(round(14 * U))
     col_x = PAD + AVATAR + GUTTER
     text_x, text_w = (col_x, COMMENT_TEXT_W) if comment else (PAD, POST_TEXT_W)
-    lines = wrap(text, f_text, text_w) if text.strip() else []
 
     name_h = round(TEXT_SIZE * 1.35)
     text_top = PAD + (name_h + round(2 * U) if comment else AVATAR + round(10 * U))
-    body_h = len(lines) * LINE_H
     icon = round(19.5 * U)
     actions_h = icon + round(14 * U) if likes is not None else 0
-    fixed = text_top + body_h + actions_h + PAD
+    has_image = bool(image_path and Path(image_path).exists())
+    min_pic_room = 260
+
+    f_text = font(TEXT_SIZE)
+    line_h = LINE_H
+    lines: list[list[Atom]] = []
+    fixed = text_top + actions_h + PAD
+    for body_size in (TEXT_SIZE, 38, 34, 30, 28, 26):
+        f_text = font(body_size)
+        line_h = LINE_H if body_size == TEXT_SIZE else int(body_size * 1.35)
+        lines = wrap(text, f_text, text_w) if text.strip() else []
+        fixed = text_top + len(lines) * line_h + actions_h + PAD
+        room = max_h - fixed - round(12 * U)
+        if (not has_image and fixed <= max_h) or (has_image and room >= min_pic_room):
+            break
+
+    # Final guardrail for extreme walls of text: truncate excess lines so card stays within max_h
+    reserved_for_img = 200 if has_image else 0
+    avail_body_h = max(line_h, max_h - (text_top + actions_h + PAD) - reserved_for_img)
+    max_lines_fit = max(1, avail_body_h // line_h)
+    if len(lines) > max_lines_fit:
+        lines = lines[:max_lines_fit]
+        last = line_text(lines[-1])
+        if not last.endswith("…"):
+            short = truncate_label(last, max(8, len(last) - 2))
+            lines[-1] = _atoms(short, f_text)
+        fixed = text_top + len(lines) * line_h + actions_h + PAD
 
     pic = None
-    room = MAX_CARD_H - fixed - round(12 * U)
-    if image_path and Path(image_path).exists() and room >= 160:
+    room = max_h - fixed - round(12 * U)
+    if has_image and room >= 140:
         try:
             pic = Image.open(image_path).convert("RGB")
-            pic.thumbnail((text_w, min(room, 680)), Image.LANCZOS)
+            pic.thumbnail((text_w, min(room, 640)), Image.LANCZOS)
             pic = _rounded(pic, round(8 * U))
         except OSError:
             pic = None
@@ -405,7 +430,7 @@ def render_card(
 
     y = text_top
     if lines:
-        y = draw_lines(card, lines, text_x, y, f_text, t["text"], LINE_H)
+        y = draw_lines(card, lines, text_x, y, f_text, t["text"], line_h)
     if pic:
         y += round(6 * U)
         card.alpha_composite(pic, (text_x, y))
